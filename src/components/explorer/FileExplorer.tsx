@@ -42,7 +42,12 @@ import {
   getExplorerErrorRecovery,
   normalizeExplorerErrorMessage,
 } from './fileExplorerErrors';
-import { normalizeContentItems, type TreeNode } from './fileExplorerTree';
+import {
+  listExpandedDirectories,
+  mergeDirectoryItems,
+  normalizeContentItems,
+  type TreeNode,
+} from './fileExplorerTree';
 import './FileExplorer.css';
 
 interface FileExplorerProps {
@@ -101,21 +106,28 @@ export function FileExplorer({
   };
 
   const loadDirectory = useCallback(
-    async (path: string) => {
+    async (path: string, expandedTree?: TreeNode[]) => {
       if (!activeServer) return;
-      try {
-        setIsLoading(path === '');
-        setError(null);
-        const result = await jupyterListContents(path, activeServer.config.id);
 
-        const items: TreeNode[] = Array.isArray(result.content)
+      const listDirectory = async (directory: string) => {
+        const result = await jupyterListContents(directory, activeServer.config.id);
+        return Array.isArray(result.content)
           ? normalizeContentItems(result.content as ContentItem[])
           : [];
+      };
 
-        if (path === '') {
-          setTree(items);
+      try {
+        if (path === '') setIsLoading(true);
+        setError(null);
+
+        if (expandedTree) {
+          const listings = await listExpandedDirectories(expandedTree, listDirectory);
+          setTree((prev) => mergeDirectoryItems(prev, listings.get('') ?? [], listings));
         } else {
-          setTree((prev) => updateTreeNode(prev, path, items));
+          const items = await listDirectory(path);
+          setTree((prev) =>
+            path === '' ? mergeDirectoryItems(prev, items) : updateTreeNode(prev, path, items)
+          );
         }
       } catch (e: unknown) {
         const msg = formatUnknownError(e);
@@ -124,7 +136,7 @@ export function FileExplorer({
           onConnectionLost?.(normalizeExplorerErrorMessage(msg));
         }
       } finally {
-        setIsLoading(false);
+        if (path === '') setIsLoading(false);
       }
     },
     [activeServer, onConnectionLost, setTree]
@@ -161,7 +173,12 @@ export function FileExplorer({
   ): TreeNode[] => {
     return nodes.map((node) => {
       if (node.path === path) {
-        return { ...node, children, isExpanded: true, isLoading: false };
+        return {
+          ...node,
+          children: mergeDirectoryItems(node.children ?? [], children),
+          isExpanded: true,
+          isLoading: false,
+        };
       }
       if (node.children) {
         return {
@@ -586,11 +603,12 @@ export function FileExplorer({
             className="btn btn-icon btn-ghost"
             onClick={() => {
               setSelectedDir('');
-              void loadDirectory('');
+              void loadDirectory('', tree ?? undefined);
             }}
+            disabled={isLoading || isMutating}
             title={t('Refresh')}
           >
-            <RefreshCw size={13} />
+            <RefreshCw size={13} className={isLoading ? 'animate-spin' : undefined} />
           </button>
         </div>
       </div>
@@ -699,7 +717,7 @@ export function FileExplorer({
       )}
 
       <div className="file-tree">
-        {isLoading || tree === null ? (
+        {tree === null ? (
           <div className="file-explorer__loading inline-flex items-center justify-center gap-2 w-full">
             <Loader2 size={14} className="animate-spin" />
             <span>{t('Loading...')}</span>
