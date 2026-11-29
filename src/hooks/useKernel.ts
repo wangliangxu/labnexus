@@ -25,7 +25,6 @@ import {
 interface UseKernelProps {
   serverId?: string;
   notebookPath: string;
-  kernelName?: string;
   onCellOutput?: (cellId: string, output: CellOutput) => void;
   onCellExecutionCount?: (cellId: string, executionCount: number) => void;
   onCellExecutionDone?: (cellId: string, executionCount?: number, hadError?: boolean) => void;
@@ -38,7 +37,7 @@ interface UseKernelReturn {
   isConnecting: boolean;
   isReady: boolean;
   error: string | null;
-  startSession: () => Promise<void>;
+  startSession: (kernelName: string) => Promise<boolean>;
   stopSession: () => Promise<void>;
   executeCell: (cellId: string, code: string) => Promise<boolean>;
   interrupt: () => Promise<void>;
@@ -48,7 +47,6 @@ interface UseKernelReturn {
 export function useKernel({
   serverId,
   notebookPath,
-  kernelName = 'python3',
   onCellOutput,
   onCellExecutionCount,
   onCellExecutionDone,
@@ -232,7 +230,7 @@ export function useKernel({
     };
   }, [kernelId, clearPendingExecutions]);
 
-  const startSession = useCallback(async () => {
+  const startSession = useCallback(async (kernelName: string) => {
     setIsConnecting(true);
     setError(null);
     setStatus('starting');
@@ -249,6 +247,9 @@ export function useKernel({
         serverId
       );
       console.log('[useKernel] Session created:', createdSession.id, 'kernel:', createdSession.kernel.id);
+      if (createdSession.kernel.name !== kernelName) {
+        throw new Error(t('This notebook already has a session using {name}.', { name: createdSession.kernel.name }));
+      }
       setSession(createdSession);
 
       // 2. Connect WebSocket via Rust backend (handles SOCKS5 / SSH -D tunnel automatically!)
@@ -257,16 +258,18 @@ export function useKernel({
       console.log('[useKernel] WebSocket connected for kernel:', createdSession.kernel.id);
       setIsWsConnected(true);
       setStatus('idle');
+      return true;
     } catch (e: unknown) {
       console.error('[useKernel] startSession error:', e);
       const msg = e instanceof Error ? e.message : String(e);
       setError(msg);
       setIsWsConnected(false);
       setStatus(createdSession ? 'disconnected' : 'dead');
+      return false;
     } finally {
       setIsConnecting(false);
     }
-  }, [notebookPath, kernelName, serverId, clearPendingExecutions]);
+  }, [notebookPath, serverId, clearPendingExecutions]);
 
   const stopSession = useCallback(async () => {
     if (!kernelId) return;

@@ -782,6 +782,15 @@ pub async fn jupyter_delete_content(
 
 // ─── Kernel Commands ───────────────────────────────────────────────────
 
+#[tauri::command]
+pub async fn jupyter_list_kernel_specs(
+    state: State<'_, AppState>,
+    server_id: Option<String>,
+) -> Result<KernelSpecList, AppError> {
+    let client = get_client(&state, server_id.as_deref()).await?;
+    client.list_kernel_specs().await
+}
+
 /// List running kernels.
 #[tauri::command]
 pub async fn jupyter_list_kernels(

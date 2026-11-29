@@ -324,6 +324,11 @@ impl JupyterClient {
 
     // ─── Kernels API ───────────────────────────────────────────────
 
+    pub async fn list_kernel_specs(&self) -> Result<KernelSpecList, AppError> {
+        let response = self.get("/api/kernelspecs")?.send().await?;
+        self.parse_response(response).await
+    }
+
     /// List running kernels.
     pub async fn list_kernels(&self) -> Result<Vec<KernelInfo>, AppError> {
         let response = self.get("/api/kernels")?.send().await?;

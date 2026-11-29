@@ -204,6 +204,22 @@ pub enum ContentType {
 
 // ─── Kernel & Session ──────────────────────────────────────────────────
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct KernelSpecList {
+    pub kernelspecs: std::collections::BTreeMap<String, KernelSpecEntry>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct KernelSpecEntry {
+    pub spec: KernelSpecDetails,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct KernelSpecDetails {
+    pub display_name: String,
+    pub language: String,
+}
+
 /// Kernel information from the Jupyter API.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KernelInfo {

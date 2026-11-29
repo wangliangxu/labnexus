@@ -11,6 +11,7 @@ import type {
   ServerConnection,
   ContentItem,
   KernelInfo,
+  KernelSpec,
   SessionInfo,
   TerminalInfo,
 } from '../types/jupyter';
@@ -120,6 +121,15 @@ export async function jupyterDeleteContent(
 }
 
 // ─── Kernels API ───────────────────────────────────────────────────
+
+export async function jupyterListKernelSpecs(serverId?: string): Promise<KernelSpec[]> {
+  const response = await invoke<{
+    kernelspecs: Record<string, { spec: Omit<KernelSpec, 'name'> }>;
+  }>('jupyter_list_kernel_specs', { serverId });
+  return Object.entries(response.kernelspecs).map(([name, { spec }]) => ({
+    name, display_name: spec.display_name, language: spec.language,
+  }));
+}
 
 export async function jupyterListKernels(
   serverId?: string

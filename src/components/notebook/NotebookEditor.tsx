@@ -3,13 +3,15 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { listen } from '@tauri-apps/api/event';
 import { EditorView } from '@codemirror/view';
 import { Loader2, AlertTriangle, FileCode } from 'lucide-react';
-import type { Cell, CellType, CellOutput } from '../../types/jupyter';
+import type { Cell, CellType, CellOutput, KernelSpec, NotebookMetadata } from '../../types/jupyter';
 import type { AgentChatContext } from '../../types/agent';
 import {
   agentCompleteNotebookAction,
   jupyterGetContent,
+  jupyterListKernelSpecs,
   jupyterSaveContent,
 } from '../../services/tauriIpc';
+import { resolveNotebookKernel } from './resolveNotebookKernel';
 import { useKernel } from '../../hooks/useKernel';
 import { NotebookToolbar } from './NotebookToolbar';
 import {
@@ -101,6 +103,11 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
 }) => {
   const [cells, setCells] = useState<Cell[]>([]);
   const [nbMetadata, setNbMetadata] = useState<Record<string, any>>({});
+  const [lookup, setLookup] = useState<{ path: string; serverId?: string; metadata: NotebookMetadata } | null>(null);
+  const [specs, setSpecs] = useState<KernelSpec[]>([]);
+  const [selectedSpec, setSelectedSpec] = useState<KernelSpec>();
+  const [lookupError, setLookupError] = useState('');
+  const pickerRef = useRef<HTMLSelectElement>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isDirty, setIsDirty] = useState<boolean>(false);
@@ -272,11 +279,40 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   const kernel = useKernel({
     serverId,
     notebookPath: path,
-    kernelName: nbMetadata?.kernelspec?.name || 'python3',
     onCellOutput: handleCellOutput,
     onCellExecutionCount: handleCellExecutionCount,
     onCellExecutionDone: handleCellExecutionDone,
   });
+  const { startSession } = kernel;
+  useEffect(() => {
+    if (!lookup || lookup.path !== path || lookup.serverId !== serverId) return;
+    let active = true;
+    setSpecs([]);
+    setSelectedSpec(undefined);
+    setLookupError('');
+    void jupyterListKernelSpecs(serverId).then(available => {
+      if (!active) return;
+      setSpecs(available);
+      if (!available.length) setLookupError(t('No kernels are registered on this server.'));
+      const match = resolveNotebookKernel(lookup.metadata, available);
+      if (match) {
+        setSelectedSpec(match);
+        void startSession(match.name);
+      }
+    }).catch(error => {
+      if (active) setLookupError(String(error));
+    });
+    return () => { active = false; };
+  }, [lookup, path, serverId, startSession]);
+
+  const chooseKernel = async (name: string) => {
+    const spec = specs.find(item => item.name === name);
+    if (!spec) return;
+    setSelectedSpec(spec);
+    if (!await startSession(name)) return;
+    setNbMetadata(previous => ({ ...previous, kernelspec: spec, labnexus_kernel_choice: name }));
+    setIsDirty(true);
+  };
   const canRunCode = kernel.isReady;
   const activeCellType = cells[activeCellIndex]?.cell_type || 'code';
   const tocHeadings = useMemo(() => extractNotebookToc(cells), [cells]);
@@ -373,7 +409,6 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
           setCellsSnapshot(loadedCells);
           setActiveCellIndex(0);
           setCursorPosition({ cellIndex: 0, line: 0 });
-          setNbMetadata(content.metadata || {});
         } else {
           // Empty or new notebook
           setCellsSnapshot([
@@ -384,8 +419,9 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
         }
         setIsDirty(false);
 
-        // Start session & connect kernel
-        await kernel.startSession();
+        const metadata = content?.metadata || {};
+        setNbMetadata(metadata);
+        setLookup({ path, serverId, metadata });
       } catch (e: unknown) {
         if (isMounted) {
           const msg = e instanceof Error ? e.message : String(e);
@@ -957,7 +993,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     <div ref={notebookRef} className="flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden bg-nb-shell text-nb-text">
       <NotebookToolbar
         notebookName={notebookName}
-        kernelName={nbMetadata?.kernelspec?.display_name || kernel.kernel?.name || 'Python 3'}
+        kernelName={selectedSpec?.display_name || t('Choose a kernel')}
         status={kernel.status}
         isDirty={isDirty}
         isSaving={isSaving}
@@ -978,12 +1014,31 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
         onClearOutputs={handleClearAllOutputs}
         onInterrupt={handleInterruptKernel}
         onRestart={handleRestartKernel}
-        onConnect={kernel.startSession}
+        onConnect={() => {
+          if (selectedSpec && kernel.error) void chooseKernel(selectedSpec.name);
+          else if (selectedSpec) void startSession(selectedSpec.name);
+          else if (lookupError && lookup) setLookup({ ...lookup });
+          else pickerRef.current?.focus();
+        }}
         onActiveCellTypeChange={(type) =>
           handleCellTypeChange(activeCellIndex, type)
         }
       />
 
+      {lookupError && (
+        <div role="alert" className="px-3.5 py-2 text-xs">
+          {lookupError} <button onClick={() => lookup && setLookup({ ...lookup })}>{t('Retry')}</button>
+        </div>
+      )}
+      {specs.length > 0 && (!selectedSpec || kernel.error) && (
+        <label className="flex items-center gap-2 px-3.5 py-2 text-xs">
+          {t('Choose a kernel')}
+          <select ref={pickerRef} value="" disabled={kernel.isConnecting} onChange={event => chooseKernel(event.target.value)}>
+            <option value="" disabled>{t('Select an environment')}</option>
+            {specs.map(spec => <option key={spec.name} value={spec.name}>{spec.display_name} ({spec.name})</option>)}
+          </select>
+        </label>
+      )}
       {kernel.error && (
         <div className="px-3.5 py-2 border-b border-nb-error-border bg-nb-error text-nb-error-text text-xs">
           {kernel.error}

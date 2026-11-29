@@ -1,6 +1,10 @@
 /** English source messages also serve as stable, readable translation keys. */
 export const zhCN = {
   'Status: {status}': '状态：{status}',
+  'Choose a kernel': '选择内核',
+  'Select an environment': '选择运行环境',
+  'No kernels are registered on this server.': '此服务器未注册任何内核。',
+  'This notebook already has a session using {name}.': '此 Notebook 已有使用 {name} 内核的会话。',
   'Kernel WebSocket is not connected': '内核 WebSocket 未连接',
   'Kernel is not ready (status: {status})': '内核尚未就绪（状态：{status}）',
   'Language': '语言',

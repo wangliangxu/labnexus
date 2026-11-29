@@ -758,6 +758,7 @@ function App() {
                       <Suspense fallback={<ViewFallback />}>
                       {tab.type === 'notebook' ? (
                         <NotebookEditor
+                          key={JSON.stringify([tabServerId, tab.data.path])}
                           path={tab.data.path}
                           serverId={tabServerId}
                           isActiveTab={isCurrent}

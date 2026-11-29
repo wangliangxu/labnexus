@@ -69,6 +69,7 @@ pub fn run() {
             commands::jupyter::jupyter_rename_content,
             commands::jupyter::jupyter_delete_content,
             // Jupyter Kernels API
+            commands::jupyter::jupyter_list_kernel_specs,
             commands::jupyter::jupyter_list_kernels,
             commands::jupyter::jupyter_start_kernel,
             commands::jupyter::jupyter_shutdown_kernel,
