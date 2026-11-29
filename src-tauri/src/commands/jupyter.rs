@@ -864,6 +864,7 @@ pub async fn jupyter_create_session(
     server_id: Option<String>,
     path: String,
     kernel_name: String,
+    switch_existing: Option<bool>,
 ) -> Result<SessionInfo, AppError> {
     log::info!(
         "[KernelCmd] Creating session for notebook '{}' with kernel '{}'",
@@ -871,7 +872,12 @@ pub async fn jupyter_create_session(
         kernel_name
     );
     let client = get_client(&state, server_id.as_deref()).await?;
-    let session = client.create_session(&path, &kernel_name).await?;
+    let mut session = client.create_session(&path, &kernel_name).await?;
+    if switch_existing == Some(true) && session.kernel.name != kernel_name {
+        session = client
+            .switch_session_kernel(&session.id, &kernel_name)
+            .await?;
+    }
     log::info!(
         "[KernelCmd] Session created: id={}, kernel_id={}",
         session.id,

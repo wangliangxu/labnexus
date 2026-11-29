@@ -13,12 +13,18 @@ import {
   WifiOff,
   Eraser,
 } from 'lucide-react';
-import type { CellType, KernelStatus } from '../../types/jupyter';
+import type { CellType, KernelSpec, KernelStatus } from '../../types/jupyter';
 import { MAX_NOTEBOOK_ZOOM, MIN_NOTEBOOK_ZOOM, type NotebookZoomAction } from './notebookZoom';
 
 interface NotebookToolbarProps {
   notebookName: string;
   kernelName: string;
+  kernelSpecs: KernelSpec[];
+  defaultKernelName?: string;
+  onSpecifyKernel: () => void;
+  onSaveKernel: () => void;
+  canSelectKernel: boolean;
+  onSelectKernel: (name: string) => void;
   status: KernelStatus;
   isDirty: boolean;
   isSaving: boolean;
@@ -83,6 +89,12 @@ const badgeStyle: React.CSSProperties = {
 export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
   notebookName,
   kernelName,
+  kernelSpecs,
+  defaultKernelName,
+  onSpecifyKernel,
+  onSaveKernel,
+  canSelectKernel,
+  onSelectKernel,
   status,
   isDirty,
   isSaving,
@@ -336,8 +348,17 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
         )}
       </div>
 
-      {/* Kernel chip */}
-      <div
+      <select
+        value={kernelName ? 'kernel:' + kernelName : ''}
+        disabled={!canSelectKernel}
+        aria-label={t('Session kernel')}
+        title={t('Session kernel')}
+        onChange={event => {
+          const value = event.target.value;
+          if (value === 'specify') onSpecifyKernel();
+          else if (value === 'save') onSaveKernel();
+          else onSelectKernel(value.slice('kernel:'.length));
+        }}
         style={{
           ...badgeStyle,
           overflow: 'hidden',
@@ -345,10 +366,21 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
           fontFamily: 'var(--font-mono)',
           color: 'var(--color-nb-text-secondary)',
         }}
-        title={kernelName || 'Python 3'}
       >
-        {kernelName || 'Python 3'}
-      </div>
+        <option value="" disabled>{t('Choose a kernel')}</option>
+        {defaultKernelName && (
+          <option value={'kernel:' + defaultKernelName} disabled={!kernelSpecs.some(spec => spec.name === defaultKernelName)}>
+            {t('Default kernel: {name}', { name: defaultKernelName })}
+          </option>
+        )}
+        {kernelSpecs.filter(spec => spec.name !== defaultKernelName).map(spec => (
+          <option key={spec.name} value={'kernel:' + spec.name}>
+            {spec.display_name === spec.name ? spec.name : `${spec.display_name} (${spec.name})`}
+          </option>
+        ))}
+        <option value="specify">{t('Specify a temporary kernel…')}</option>
+        <option value="save" disabled={!kernelName || isSaving}>{t('Save current kernel to Notebook')}</option>
+      </select>
 
       {/* Status badge */}
       {getStatusBadge()}

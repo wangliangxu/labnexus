@@ -122,13 +122,15 @@ export async function jupyterDeleteContent(
 
 // ─── Kernels API ───────────────────────────────────────────────────
 
-export async function jupyterListKernelSpecs(serverId?: string): Promise<KernelSpec[]> {
+export async function jupyterListKernelSpecs(serverId?: string) {
   const response = await invoke<{
+    default?: string;
     kernelspecs: Record<string, { spec: Omit<KernelSpec, 'name'> }>;
   }>('jupyter_list_kernel_specs', { serverId });
-  return Object.entries(response.kernelspecs).map(([name, { spec }]) => ({
+  const specs = Object.entries(response.kernelspecs).map(([name, { spec }]) => ({
     name, display_name: spec.display_name, language: spec.language,
   }));
+  return { specs, defaultName: response.default };
 }
 
 export async function jupyterListKernels(
@@ -176,9 +178,10 @@ export async function jupyterListSessions(
 export async function jupyterCreateSession(
   path: string,
   kernelName: string,
-  serverId?: string
+  serverId?: string,
+  switchExisting = false
 ): Promise<SessionInfo> {
-  return invoke('jupyter_create_session', { serverId, path, kernelName });
+  return invoke('jupyter_create_session', { serverId, path, kernelName, switchExisting });
 }
 
 // ─── Kernel WebSocket API ──────────────────────────────────────────

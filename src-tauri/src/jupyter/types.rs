@@ -206,6 +206,8 @@ pub enum ContentType {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct KernelSpecList {
+    #[serde(default)]
+    pub default: Option<String>,
     pub kernelspecs: std::collections::BTreeMap<String, KernelSpecEntry>,
 }
 

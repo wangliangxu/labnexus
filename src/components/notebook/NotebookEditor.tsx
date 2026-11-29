@@ -106,8 +106,13 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   const [lookup, setLookup] = useState<{ path: string; serverId?: string; metadata: NotebookMetadata } | null>(null);
   const [specs, setSpecs] = useState<KernelSpec[]>([]);
   const [selectedSpec, setSelectedSpec] = useState<KernelSpec>();
+  const [serverDefault, setServerDefault] = useState<string>();
+  const [kernelDraft, setKernelDraft] = useState<string | null>(null);
+  const [rememberKernel, setRememberKernel] = useState(false);
+  const [kernelSaveMessage, setKernelSaveMessage] = useState('');
+  const kernelListId = React.useId();
+  const savingRef = useRef(false);
   const [lookupError, setLookupError] = useState('');
-  const pickerRef = useRef<HTMLSelectElement>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isDirty, setIsDirty] = useState<boolean>(false);
@@ -290,8 +295,9 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     setSpecs([]);
     setSelectedSpec(undefined);
     setLookupError('');
-    void jupyterListKernelSpecs(serverId).then(available => {
+    void jupyterListKernelSpecs(serverId).then(({ specs: available, defaultName }) => {
       if (!active) return;
+      setServerDefault(defaultName);
       setSpecs(available);
       if (!available.length) setLookupError(t('No kernels are registered on this server.'));
       const match = resolveNotebookKernel(lookup.metadata, available);
@@ -305,13 +311,12 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     return () => { active = false; };
   }, [lookup, path, serverId, startSession]);
 
-  const chooseKernel = async (name: string) => {
-    const spec = specs.find(item => item.name === name);
-    if (!spec) return;
-    setSelectedSpec(spec);
-    if (!await startSession(name)) return;
-    setNbMetadata(previous => ({ ...previous, kernelspec: spec, labnexus_kernel_choice: name }));
-    setIsDirty(true);
+  const canSelectKernel = !kernel.isConnecting && !isSaving && kernel.status !== 'busy' &&
+    kernel.status !== 'restarting' && !executingCellIds.length;
+  const openKernelPicker = (name = '') => {
+    setKernelDraft(name);
+    setRememberKernel(false);
+    setKernelSaveMessage('');
   };
   const canRunCode = kernel.isReady;
   const activeCellType = cells[activeCellIndex]?.cell_type || 'code';
@@ -439,11 +444,12 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   }, [path, serverId, setCellsSnapshot]);
 
   // Save Notebook
-  const handleSave = useCallback(async () => {
-    if (isSaving) {
+  const saveNotebook = useCallback(async (kernelToSave?: KernelSpec) => {
+    if (savingRef.current) {
       throw new Error('Notebook save is already in progress');
     }
-    if (!isDirty) return;
+    if (!isDirty && !kernelToSave) return;
+    savingRef.current = true;
     flushPendingOutputs();
     flushSourceCommits();
     setIsSaving(true);
@@ -458,19 +464,47 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
           outputs: c.cell_type === 'code' ? c.outputs || [] : [],
           source: c.source,
         })),
-        metadata: nbMetadata || {},
+        metadata: kernelToSave
+          ? { ...nbMetadata, kernelspec: kernelToSave, labnexus_kernel_choice: kernelToSave.name }
+          : nbMetadata,
         nbformat: 4,
         nbformat_minor: 5,
       };
       await jupyterSaveContent(path, nbData, serverId);
-      setIsDirty(false);
+      if (kernelToSave) setNbMetadata(nbData.metadata);
+      setIsDirty(cellsRef.current !== latestCells || sourceCommitTimersRef.current.size > 0);
     } catch (e: unknown) {
       console.error('Failed to save notebook:', e);
       throw e;
     } finally {
+      savingRef.current = false;
       setIsSaving(false);
     }
-  }, [flushPendingOutputs, flushSourceCommits, nbMetadata, path, serverId, isSaving, isDirty]);
+  }, [flushPendingOutputs, flushSourceCommits, nbMetadata, path, serverId, isDirty]);
+
+  const handleSave = useCallback(() => saveNotebook(), [saveNotebook]);
+
+  const saveKernel = async (spec: KernelSpec) => {
+    try {
+      await saveNotebook(spec);
+      setKernelSaveMessage(t('Saved {name} as the Notebook default.', { name: spec.name }));
+    } catch (error) {
+      setKernelSaveMessage(String(error));
+    }
+  };
+
+  const applyKernel = async () => {
+    const name = kernelDraft?.trim();
+    if (!name || !canSelectKernel) return;
+    const spec = specs.find(item => item.name === name) || { name, display_name: name };
+    if (kernel.kernel?.name !== name || !kernel.isReady) {
+      if (!await startSession(name, true)) return;
+    }
+    setSelectedSpec(spec);
+    setSpecs(previous => previous.some(item => item.name === name) ? previous : [...previous, spec]);
+    setKernelDraft(null);
+    if (rememberKernel) await saveKernel(spec);
+  };
 
   // Execute notebook mutations requested by the Agent and acknowledge the real result.
   useEffect(() => {
@@ -993,7 +1027,16 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     <div ref={notebookRef} className="flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden bg-nb-shell text-nb-text">
       <NotebookToolbar
         notebookName={notebookName}
-        kernelName={selectedSpec?.display_name || t('Choose a kernel')}
+        kernelName={kernel.kernel?.name || ''}
+        kernelSpecs={specs}
+        canSelectKernel={canSelectKernel}
+        defaultKernelName={nbMetadata.kernelspec?.name || serverDefault}
+        onSelectKernel={openKernelPicker}
+        onSpecifyKernel={() => openKernelPicker()}
+        onSaveKernel={() => {
+          const current = specs.find(spec => spec.name === kernel.kernel?.name);
+          if (current) void saveKernel(current);
+        }}
         status={kernel.status}
         isDirty={isDirty}
         isSaving={isSaving}
@@ -1015,29 +1058,40 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
         onInterrupt={handleInterruptKernel}
         onRestart={handleRestartKernel}
         onConnect={() => {
-          if (selectedSpec && kernel.error) void chooseKernel(selectedSpec.name);
-          else if (selectedSpec) void startSession(selectedSpec.name);
+          if (selectedSpec) void startSession(selectedSpec.name);
           else if (lookupError && lookup) setLookup({ ...lookup });
-          else pickerRef.current?.focus();
+          else openKernelPicker();
         }}
         onActiveCellTypeChange={(type) =>
           handleCellTypeChange(activeCellIndex, type)
         }
       />
 
+      {kernelDraft !== null && (
+        <form className="flex flex-wrap items-center gap-3 px-3.5 py-2 text-xs" onSubmit={event => {
+          event.preventDefault();
+          void applyKernel();
+        }}>
+          <label>{t('Registered kernel name')} <input autoFocus list={kernelListId} required
+            value={kernelDraft} disabled={kernel.isConnecting}
+            onChange={event => setKernelDraft(event.target.value)} /></label>
+          <datalist id={kernelListId}>{specs.map(spec => (
+            <option key={spec.name} value={spec.name}>{spec.display_name}</option>
+          ))}</datalist>
+          <label><input type="checkbox" checked={rememberKernel} disabled={kernel.isConnecting}
+            onChange={event => setRememberKernel(event.target.checked)} /> {t('Save as Notebook default kernel')}</label>
+          {kernel.kernel && kernel.kernel.name !== kernelDraft.trim() && (
+            <span>{t('Switching kernels clears in-memory variables.')}</span>
+          )}
+          <button type="submit" className={nbBtn} disabled={!canSelectKernel || !kernelDraft.trim()}>{t('Apply kernel')}</button>
+          <button type="button" className={nbBtn} disabled={kernel.isConnecting} onClick={() => setKernelDraft(null)}>{t('Cancel')}</button>
+        </form>
+      )}
+      {kernelSaveMessage && <div role="status" className="px-3.5 py-2 text-xs">{kernelSaveMessage}</div>}
       {lookupError && (
         <div role="alert" className="px-3.5 py-2 text-xs">
           {lookupError} <button onClick={() => lookup && setLookup({ ...lookup })}>{t('Retry')}</button>
         </div>
-      )}
-      {specs.length > 0 && (!selectedSpec || kernel.error) && (
-        <label className="flex items-center gap-2 px-3.5 py-2 text-xs">
-          {t('Choose a kernel')}
-          <select ref={pickerRef} value="" disabled={kernel.isConnecting} onChange={event => chooseKernel(event.target.value)}>
-            <option value="" disabled>{t('Select an environment')}</option>
-            {specs.map(spec => <option key={spec.name} value={spec.name}>{spec.display_name} ({spec.name})</option>)}
-          </select>
-        </label>
       )}
       {kernel.error && (
         <div className="px-3.5 py-2 border-b border-nb-error-border bg-nb-error text-nb-error-text text-xs">

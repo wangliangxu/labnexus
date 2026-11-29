@@ -37,7 +37,7 @@ interface UseKernelReturn {
   isConnecting: boolean;
   isReady: boolean;
   error: string | null;
-  startSession: (kernelName: string) => Promise<boolean>;
+  startSession: (kernelName: string, switchExisting?: boolean) => Promise<boolean>;
   stopSession: () => Promise<void>;
   executeCell: (cellId: string, code: string) => Promise<boolean>;
   interrupt: () => Promise<void>;
@@ -230,7 +230,7 @@ export function useKernel({
     };
   }, [kernelId, clearPendingExecutions]);
 
-  const startSession = useCallback(async (kernelName: string) => {
+  const startSession = useCallback(async (kernelName: string, switchExisting = false) => {
     setIsConnecting(true);
     setError(null);
     setStatus('starting');
@@ -244,7 +244,8 @@ export function useKernel({
       createdSession = await jupyterCreateSession(
         notebookPath,
         kernelName,
-        serverId
+        serverId,
+        switchExisting
       );
       console.log('[useKernel] Session created:', createdSession.id, 'kernel:', createdSession.kernel.id);
       if (createdSession.kernel.name !== kernelName) {

@@ -422,6 +422,20 @@ impl JupyterClient {
         self.parse_response(response).await
     }
 
+    pub async fn switch_session_kernel(
+        &self,
+        session_id: &str,
+        kernel_name: &str,
+    ) -> Result<SessionInfo, AppError> {
+        let body = serde_json::json!({ "kernel": { "name": kernel_name } });
+        let response = self
+            .patch(&format!("/api/sessions/{session_id}"))?
+            .json(&body)
+            .send()
+            .await?;
+        self.parse_response(response).await
+    }
+
     // ─── WebSocket URL ─────────────────────────────────────────────
 
     /// Get the WebSocket URL for a kernel's channels endpoint.
