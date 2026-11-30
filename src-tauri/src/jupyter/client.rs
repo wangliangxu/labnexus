@@ -470,8 +470,15 @@ impl JupyterClient {
     }
 
     /// Create a new terminal session.
-    pub async fn create_terminal(&self) -> Result<super::types::TerminalInfo, AppError> {
-        let response = self.post("/api/terminals")?.send().await?;
+    pub async fn create_terminal(
+        &self,
+        cwd: Option<&str>,
+    ) -> Result<super::types::TerminalInfo, AppError> {
+        let mut request = self.post("/api/terminals")?;
+        if let Some(path) = cwd.filter(|path| !path.is_empty()) {
+            request = request.json(&serde_json::json!({ "cwd": path }));
+        }
+        let response = request.send().await?;
         self.parse_response(response).await
     }
 

@@ -386,8 +386,8 @@ export async function jupyterListTerminals(serverId?: string): Promise<TerminalI
   return invoke('jupyter_list_terminals', { serverId });
 }
 
-export async function jupyterCreateTerminal(serverId?: string): Promise<TerminalInfo> {
-  return invoke('jupyter_create_terminal', { serverId });
+export async function jupyterCreateTerminal(serverId?: string, cwd?: string): Promise<TerminalInfo> {
+  return invoke('jupyter_create_terminal', { serverId, cwd });
 }
 
 export async function jupyterDeleteTerminal(name: string, serverId?: string): Promise<void> {

@@ -22,12 +22,14 @@ import {
 
 interface TerminalSelectorProps {
   serverId?: string;
+  cwd: string;
   onSelectTerminal: (name: string) => void;
   onClose?: () => void;
 }
 
 export function TerminalSelector({
   serverId,
+  cwd,
   onSelectTerminal,
   onClose: _onClose,
 }: TerminalSelectorProps) {
@@ -73,7 +75,7 @@ export function TerminalSelector({
   const handleCreate = async () => {
     try {
       setLoading(true);
-      const newTerm = await jupyterCreateTerminal(serverId);
+      const newTerm = await jupyterCreateTerminal(serverId, cwd);
       onSelectTerminal(newTerm.name);
     } catch (err: any) {
       setError(

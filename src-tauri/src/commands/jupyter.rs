@@ -982,9 +982,10 @@ pub async fn jupyter_list_terminals(
 pub async fn jupyter_create_terminal(
     state: State<'_, AppState>,
     server_id: Option<String>,
+    cwd: Option<String>,
 ) -> Result<TerminalInfo, AppError> {
     let client = get_client(&state, server_id.as_deref()).await?;
-    client.create_terminal().await
+    client.create_terminal(cwd.as_deref()).await
 }
 
 /// Delete a terminal session.

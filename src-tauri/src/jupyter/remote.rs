@@ -91,7 +91,7 @@ mod tests {
             client.list_contents("").await.unwrap().content_type,
             crate::jupyter::types::ContentType::Directory
         );
-        let terminal = client.create_terminal().await.unwrap();
+        let terminal = client.create_terminal(None).await.unwrap();
         assert!(client
             .list_terminals()
             .await

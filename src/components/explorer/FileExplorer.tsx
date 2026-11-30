@@ -53,6 +53,8 @@ import './FileExplorer.css';
 interface FileExplorerProps {
   activeServer: ServerConnection | null;
   tree: TreeNode[] | null;
+  selectedDir: string;
+  onSelectDir: (path: string) => void;
   onTreeChange: Dispatch<SetStateAction<TreeNode[]>>;
   onFileOpen: (path: string, type: string) => void;
   onFileRenamed?: (oldPath: string, newPath: string) => void;
@@ -72,6 +74,8 @@ interface PendingCreateState {
 export function FileExplorer({
   activeServer,
   tree,
+  selectedDir,
+  onSelectDir: setSelectedDir,
   onTreeChange: setTree,
   onFileOpen,
   onFileRenamed,
@@ -83,7 +87,6 @@ export function FileExplorer({
 }: FileExplorerProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selectedDir, setSelectedDir] = useState<string>('');
   const [pendingCreate, setPendingCreate] = useState<PendingCreateState | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState<string>('');
@@ -216,7 +219,7 @@ export function FileExplorer({
         void loadDirectory(node.path);
       }
     },
-    [loadDirectory, setTree]
+    [loadDirectory, setTree, setSelectedDir]
   );
 
   const collapseNode = (nodes: TreeNode[], path: string): TreeNode[] => {
@@ -327,6 +330,9 @@ export function FileExplorer({
         newPath,
         activeServer.config.id
       );
+      if (selectedDir === node.path || selectedDir.startsWith(node.path + '/')) {
+        setSelectedDir((updated.path || newPath) + selectedDir.slice(node.path.length));
+      }
       setRenamingPath(null);
       await loadDirectory(parentDir);
       onFileRenamed?.(node.path, updated.path || newPath);
@@ -345,7 +351,7 @@ export function FileExplorer({
     setError(null);
     try {
       await jupyterDeleteContent(node.path, activeServer.config.id);
-      if (selectedDir === node.path) {
+      if (selectedDir === node.path || selectedDir.startsWith(node.path + '/')) {
         setSelectedDir(parentDir);
       }
       setDeletingPath(null);

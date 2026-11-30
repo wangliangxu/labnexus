@@ -92,6 +92,13 @@ function App() {
   const closeTabDialogRef = useRef<HTMLDialogElement>(null);
   const [activePanel, setActivePanel] = useState<PanelId>('explorer');
   const [explorerTrees, setExplorerTrees] = useState<Record<string, TreeNode[]>>({});
+  const [explorerDirs, setExplorerDirs] = useState<Record<string, string>>({});
+  const selectedDir = activeServerId ? explorerDirs[activeServerId] ?? '' : '';
+  const setSelectedDir = useCallback((path: string) => {
+    if (activeServerId) {
+      setExplorerDirs((dirs) => ({ ...dirs, [activeServerId]: path }));
+    }
+  }, [activeServerId]);
   const connectedServerIdsRef = useRef<Set<string>>(new Set());
   const [tabs, setTabs] = useState<TabItem[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
@@ -217,6 +224,10 @@ function App() {
   // expanded tree for each live server at app level, and discard it once that
   // server is no longer connected.
   useEffect(() => {
+    setExplorerDirs((dirs) => {
+      if (Object.keys(dirs).every((id) => connectedServerIds.has(id))) return dirs;
+      return Object.fromEntries(Object.entries(dirs).filter(([id]) => connectedServerIds.has(id)));
+    });
     setExplorerTrees((current) => {
       const retained = Object.fromEntries(
         Object.entries(current).filter(([serverId]) => connectedServerIds.has(serverId))
@@ -365,7 +376,7 @@ function App() {
   // Create and open new terminal
   const handleNewTerminal = async () => {
     try {
-      const newTerm = await jupyterCreateTerminal(activeServerId || undefined);
+      const newTerm = await jupyterCreateTerminal(activeServerId || undefined, selectedDir);
       handleOpenTerminal(newTerm.name);
     } catch (err) {
       console.error('Failed to create terminal:', err);
@@ -431,6 +442,7 @@ function App() {
     if (activePanel === 'terminal') {
       return (
         <TerminalSelector
+          cwd={selectedDir}
           serverId={activeServerId || undefined}
           onSelectTerminal={handleOpenTerminal}
         />
@@ -626,6 +638,8 @@ function App() {
             />
           ) : (
             <FileExplorer
+              selectedDir={selectedDir}
+              onSelectDir={setSelectedDir}
               activeServer={activeServer}
               tree={
                 activeServer && Object.prototype.hasOwnProperty.call(explorerTrees, activeServer.config.id)
