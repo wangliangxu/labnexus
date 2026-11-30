@@ -64,25 +64,52 @@ export function mergeDirectoryItems(
   });
 }
 
-export function normalizeContentItems(items: ContentItem[]): TreeNode[] {
-  return items
-    .map((item) => {
-      const rawItem = item as JupyterContentItem;
+export type ExplorerSortKey = 'name' | 'modified' | 'size';
+export type ExplorerGrouping = 'folders' | 'files' | 'mixed';
 
-      return {
-        ...item,
-        content_type: item.content_type ?? rawItem.type,
-        isExpanded: false,
-        isLoading: false,
-      };
-    })
-    .sort((a, b) => {
-      if (a.content_type === 'directory' && b.content_type !== 'directory') {
-        return -1;
-      }
-      if (a.content_type !== 'directory' && b.content_type === 'directory') {
-        return 1;
-      }
-      return a.name.localeCompare(b.name);
-    });
+const nameOrder = new Intl.Collator(undefined, { numeric: true });
+
+export function fileSize(node: TreeNode) {
+  return node.content_type !== 'directory' && typeof node.size === 'number'
+    && Number.isFinite(node.size) && node.size >= 0 ? node.size : undefined;
+}
+
+export function modifiedTime(node: TreeNode) {
+  const time = Date.parse(node.last_modified ?? '');
+  return Number.isFinite(time) ? time : undefined;
+}
+
+export function formatFileSize(bytes: number) {
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+  const index = bytes < 1 ? 0 : Math.min(Math.floor(Math.log2(bytes) / 10), units.length - 1);
+  return `${Number((bytes / 1024 ** index).toFixed(1))} ${units[index]}`;
+}
+
+export function sortDirectoryItems(
+  items: TreeNode[], key: ExplorerSortKey = 'name', descending = false,
+  grouping: ExplorerGrouping = 'folders'
+): TreeNode[] {
+  const direction = descending ? -1 : 1;
+  return [...items].sort((a, b) => {
+    const group = Number(b.content_type === 'directory') - Number(a.content_type === 'directory');
+    if (group && grouping !== 'mixed') return grouping === 'folders' ? group : -group;
+    if (key !== 'name') {
+      const value = key === 'size' ? fileSize : modifiedTime;
+      const left = value(a);
+      const right = value(b);
+      if (left === undefined && right !== undefined) return 1;
+      if (right === undefined && left !== undefined) return -1;
+      if (left !== undefined && right !== undefined && left !== right) return direction * (left - right);
+    }
+    return direction * nameOrder.compare(a.name, b.name);
+  });
+}
+
+export function normalizeContentItems(items: ContentItem[]): TreeNode[] {
+  return sortDirectoryItems(items.map((item) => ({
+    ...item,
+    content_type: item.content_type ?? (item as JupyterContentItem).type,
+    isExpanded: false,
+    isLoading: false,
+  })));
 }

@@ -1,4 +1,4 @@
-import { t } from '../../i18n';
+import { getLocale, t } from '../../i18n';
 /**
  * FileExplorer — Remote file browser for Jupyter server with full CRUD support.
  */
@@ -7,11 +7,15 @@ import {
   useState,
   useCallback,
   useEffect,
+  useMemo,
   type Dispatch,
   type SetStateAction,
 } from 'react';
 import {
   FilePlus2,
+  List,
+  ArrowUp,
+  ArrowDown,
   FolderPlus,
   BookPlus,
   RefreshCw,
@@ -43,6 +47,8 @@ import {
   normalizeExplorerErrorMessage,
 } from './fileExplorerErrors';
 import {
+  fileSize, formatFileSize, modifiedTime, sortDirectoryItems,
+  type ExplorerSortKey, type ExplorerGrouping,
   listExpandedDirectories,
   mergeDirectoryItems,
   normalizeContentItems,
@@ -92,6 +98,15 @@ export function FileExplorer({
   const [renameDraft, setRenameDraft] = useState<string>('');
   const [deletingPath, setDeletingPath] = useState<string | null>(null);
   const [isMutating, setIsMutating] = useState(false);
+
+  const [detailed, setDetailed] = useState(false);
+  const [sortKey, setSortKey] = useState<ExplorerSortKey>('name');
+  const [descending, setDescending] = useState(false);
+  const [grouping, setGrouping] = useState<ExplorerGrouping>('folders');
+  const locale = getLocale();
+  const dateFormat = useMemo(() => new Intl.DateTimeFormat(locale, {
+    dateStyle: 'short', timeStyle: 'short',
+  }), [locale]);
 
   const errorRecovery = getExplorerErrorRecovery(error);
   const errorMessage = error ? normalizeExplorerErrorMessage(error) : null;
@@ -417,7 +432,9 @@ export function FileExplorer({
   };
 
   const renderTree = (nodes: TreeNode[], depth = 0) => {
-    return nodes.map((node) => {
+    return sortDirectoryItems(nodes, sortKey, descending, grouping).map((node) => {
+      const bytes = detailed ? fileSize(node) : undefined;
+      const time = detailed ? modifiedTime(node) : undefined;
       const isRenaming = renamingPath === node.path;
       const isConfirmingDelete = deletingPath === node.path;
 
@@ -505,9 +522,15 @@ export function FileExplorer({
               </div>
             ) : (
               <>
-                <span className="file-item__name truncate" title={node.path}>
-                  {node.name}
-                </span>
+                <div className="file-item__name" title={node.path}>
+                  <div className="truncate">{node.name}</div>
+                  {detailed && (
+                    <div className="file-item__details">
+                      <span title={t('File size')}>{bytes === undefined ? '—' : formatFileSize(bytes)}</span>
+                      <span title={t('Modified time')}>{time === undefined ? '—' : dateFormat.format(time)}</span>
+                    </div>
+                  )}
+                </div>
                 {node.isLoading && (
                   <Loader2 size={12} className="file-item__spinner animate-spin shrink-0" />
                 )}
@@ -633,6 +656,31 @@ export function FileExplorer({
           {activeServer.config.name}
           {selectedDir ? ` / ${selectedDir}` : ''}
         </span>
+      </div>
+
+      <div className="file-explorer__view-controls">
+        <button type="button" className="btn btn-icon btn-ghost" aria-pressed={detailed}
+          title={t('Detailed list')} aria-label={t('Detailed list')} onClick={() => setDetailed(!detailed)}>
+          <List size={14} />
+        </button>
+        <select aria-label={t('Sort by')} title={t('Sort by')} value={sortKey}
+          onChange={(event) => setSortKey(event.target.value as ExplorerSortKey)}>
+          <option value="name">{t('File name')}</option>
+          <option value="modified">{t('Modified time')}</option>
+          <option value="size">{t('File size')}</option>
+        </select>
+        <button type="button" className="btn btn-icon btn-ghost"
+          title={descending ? t('Sort ascending') : t('Sort descending')}
+          aria-label={descending ? t('Sort ascending') : t('Sort descending')}
+          onClick={() => setDescending(!descending)}>
+          {descending ? <ArrowDown size={14} /> : <ArrowUp size={14} />}
+        </button>
+        <select aria-label={t('Folder order')} title={t('Folder order')} value={grouping}
+          onChange={(event) => setGrouping(event.target.value as ExplorerGrouping)}>
+          <option value="folders">{t('Folders first')}</option>
+          <option value="files">{t('Files first')}</option>
+          <option value="mixed">{t('Mixed order')}</option>
+        </select>
       </div>
 
       {pendingCreate && (
