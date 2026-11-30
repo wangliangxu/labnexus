@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { Check, ChevronDown, ChevronUp, Copy } from 'lucide-react';
 import type { CellOutput } from '../../types/jupyter';
 import { sanitizeRichHtml } from '../../utils/sanitizeHtml';
+import { notebookOutputText } from './notebookOutputs';
 import { renderNotebookMarkdown } from './notebookMarkdown';
 import { SandboxedHtmlOutput } from './SandboxedHtmlOutput';
 import { ZoomableImageOutput } from './ZoomableImageOutput';
@@ -113,7 +114,7 @@ export const CellOutputView: React.FC<CellOutputViewProps> = ({ outputs }) => {
           return (
             <CollapsibleTextOutput
               key={index}
-              text={dataToString(out.text)}
+              text={notebookOutputText(dataToString(out.text))}
               className={isErr ? outStderr : outStream}
             />
           );
@@ -176,7 +177,7 @@ export const CellOutputView: React.FC<CellOutputViewProps> = ({ outputs }) => {
           }
 
           if (data['text/plain']) {
-            const textContent = dataToString(data['text/plain']);
+            const textContent = notebookOutputText(dataToString(data['text/plain']));
             return (
               <CollapsibleTextOutput
                 key={index}
@@ -191,16 +192,15 @@ export const CellOutputView: React.FC<CellOutputViewProps> = ({ outputs }) => {
           const traceback = out.traceback
             ? out.traceback.join('\n')
             : `${out.ename}: ${out.evalue}`;
-          const cleanTraceback = traceback.replace(/\x1B\[\d+(;\d+)*m/g, '');
           return (
             <CollapsibleTextOutput
               key={index}
-              text={cleanTraceback}
+              text={notebookOutputText(traceback)}
               className={outError}
               header={
                 <>
                   <strong>
-                    {out.ename}: {out.evalue}
+                    {notebookOutputText(`${out.ename}: ${out.evalue}`)}
                   </strong>
                   {'\n'}
                 </>

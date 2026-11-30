@@ -1,5 +1,15 @@
 import type { Cell, CellOutput } from '../../types/jupyter';
 
+/** Convert terminal-formatted notebook output to a readable plain-text transcript. */
+export function notebookOutputText(text: string): string {
+  return text
+    // OSC links contain a hidden URL and a separate visible label.
+    .replace(/(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)/g, '')
+    // CSI includes colors, cursor visibility, cursor motion and line erasure.
+    .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\r\n?/g, '\n');
+}
+
 /** Keep at most this many characters per consecutive stream output. */
 export const MAX_STREAM_CHARS = 200_000;
 

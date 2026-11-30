@@ -1,4 +1,4 @@
-import { appendCellOutputs, applyPendingOutputs } from '../notebookOutputs.ts';
+import { appendCellOutputs, applyPendingOutputs, notebookOutputText } from '../notebookOutputs.ts';
 import type { Cell, CellOutput } from '../../../types/jupyter';
 
 function assert(condition: unknown, message: string): void {
@@ -32,5 +32,17 @@ const cells = [
 const next = applyPendingOutputs(cells, new Map([['y', [stdout('hi')]]]), '[cut]');
 assert(next[0] === cells[0], 'untouched cells keep identity for memoized rendering');
 assert(next[1].outputs?.length === 1, 'pending outputs are applied');
+
+const pipOutput =
+  '\x1b[?25l\x1b[2K\x1b[91m━━━\x1b[0m 1/2\r' +
+  '\x1b[2K━━━ 2/2\r\n\x1b[?25h\x1b[1A\x1b[2KSuccessfully installed openpyxl';
+assert(
+  notebookOutputText(pipOutput) === '━━━ 1/2\n━━━ 2/2\nSuccessfully installed openpyxl',
+  'pip progress and install results are readable without terminal commands'
+);
+assert(
+  notebookOutputText('\x1b]8;;https://example.org\x1b\\文档\x1b]8;;\x07 [2K □') === '文档 [2K □',
+  'keeps link labels, literal bracketed text and printable Unicode'
+);
 
 console.log('notebookOutputs tests passed');
