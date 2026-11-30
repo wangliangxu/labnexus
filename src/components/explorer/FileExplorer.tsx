@@ -13,6 +13,12 @@ import {
 } from 'react';
 import {
   FilePlus2,
+  List,
+  Table2,
+  Clock,
+  ArrowDownAZ,
+  HardDrive,
+  Layers,
   ArrowUp,
   ArrowDown,
   FolderPlus,
@@ -648,46 +654,46 @@ export function FileExplorer({
         </div>
       </div>
 
-      <div
-        className="file-explorer__server"
-        onClick={() => setSelectedDir('')}
-        title={t('Click to target root directory')}
-      >
-        <span
-          className={`status-dot ${
-            errorRecovery.canReconnect ? 'error' : activeServer.status
-          }`}
-        />
-        <span className="file-explorer__server-name truncate">
-          {activeServer.config.name}
-          {selectedDir ? ` / ${selectedDir}` : ''}
-        </span>
-      </div>
-
-      <div className="file-explorer__view-controls">
-        <select aria-label={t('File view')} title={t('File view')} value={view}
-          onChange={(event) => setView(event.target.value === 'details' ? 'details' : 'compact')}>
-          <option value="compact">{t('Compact list')}</option>
-          <option value="details">{t('Detailed list')}</option>
-        </select>
-        <select aria-label={t('Sort by')} title={t('Sort by')} value={sortKey}
-          onChange={(event) => setSortKey(event.target.value as ExplorerSortKey)}>
-          <option value="name">{t('File name')}</option>
-          <option value="modified">{t('Modified time')}</option>
-          <option value="size">{t('File size')}</option>
-        </select>
-        <button type="button" className="btn btn-icon btn-ghost"
-          title={descending ? t('Sort ascending') : t('Sort descending')}
-          aria-label={descending ? t('Sort ascending') : t('Sort descending')}
-          onClick={() => setDescending(!descending)}>
-          {descending ? <ArrowDown size={14} /> : <ArrowUp size={14} />}
+      <div className="file-explorer__server">
+        <button className="file-explorer__root" type="button" onClick={() => setSelectedDir('')}
+          title={t('Click to target root directory')}>
+          <span className={`status-dot ${errorRecovery.canReconnect ? 'error' : activeServer.status}`} />
+          <span className="truncate">{activeServer.config.name}{selectedDir && ` / ${selectedDir}`}</span>
         </button>
-        <select aria-label={t('Folder order')} title={t('Folder order')} value={grouping}
-          onChange={(event) => setGrouping(event.target.value as ExplorerGrouping)}>
-          <option value="folders">{t('Folders first')}</option>
-          <option value="files">{t('Files first')}</option>
-          <option value="mixed">{t('Mixed order')}</option>
-        </select>
+        <div className="file-explorer__view-controls">
+          <button type="button" className="btn btn-icon btn-ghost" aria-pressed={detailed}
+            aria-label={t('Detailed list')}
+            title={detailed ? t('Switch to compact list') : t('Switch to detailed list')}
+            onClick={() => setView(detailed ? 'compact' : 'details')}>
+            {detailed ? <Table2 size={14} /> : <List size={14} />}
+          </button>
+          <label className="btn btn-icon btn-ghost file-explorer__icon-select"
+            title={`${t('Sort by')} · ${t(sortKey === 'name' ? 'File name' : sortKey === 'modified' ? 'Modified time' : 'File size')}`}>
+            {sortKey === 'name' ? <ArrowDownAZ size={14} /> : sortKey === 'modified' ? <Clock size={14} /> : <HardDrive size={14} />}
+            <select aria-label={t('Sort by')} value={sortKey}
+              onChange={(event) => setSortKey(event.target.value as ExplorerSortKey)}>
+              <option value="name">{t('File name')}</option>
+              <option value="modified">{t('Modified time')}</option>
+              <option value="size">{t('File size')}</option>
+            </select>
+          </label>
+          <button type="button" className="btn btn-icon btn-ghost"
+            title={descending ? t('Sort ascending') : t('Sort descending')}
+            aria-label={descending ? t('Sort ascending') : t('Sort descending')}
+            onClick={() => setDescending(!descending)}>
+            {descending ? <ArrowDown size={14} /> : <ArrowUp size={14} />}
+          </button>
+          <label className="btn btn-icon btn-ghost file-explorer__icon-select"
+            title={`${t('Folder order')} · ${t(grouping === 'folders' ? 'Folders first' : grouping === 'files' ? 'Files first' : 'Mixed order')}`}>
+            {grouping === 'folders' ? <Folder size={14} /> : grouping === 'files' ? <File size={14} /> : <Layers size={14} />}
+            <select aria-label={t('Folder order')} value={grouping}
+              onChange={(event) => setGrouping(event.target.value as ExplorerGrouping)}>
+              <option value="folders">{t('Folders first')}</option>
+              <option value="files">{t('Files first')}</option>
+              <option value="mixed">{t('Mixed order')}</option>
+            </select>
+          </label>
+        </div>
       </div>
 
       {pendingCreate && (

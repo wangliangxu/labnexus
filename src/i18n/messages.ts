@@ -34,6 +34,8 @@ export const zhCN = {
   'Close File': '关闭文件',
   'File view': '文件视图',
   'Compact list': '紧凑列表',
+  'Switch to compact list': '切换到紧凑列表',
+  'Switch to detailed list': '切换到详细列表',
   'Detailed list': '详细列表',
   'Sort by': '排序依据',
   'File name': '文件名',

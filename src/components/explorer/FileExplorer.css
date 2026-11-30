@@ -16,11 +16,21 @@
   font-weight: 500;
   color: var(--text-primary);
   border-bottom: 1px solid var(--border-subtle);
-  cursor: pointer;
+  flex-shrink: 0;
 }
 
-.file-explorer__server-name {
+.file-explorer__root {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
 
 .file-explorer__create-bar {
@@ -238,20 +248,33 @@
 
 .file-explorer__view-controls {
   display: flex;
-  flex-wrap: wrap;
+  flex: none;
   align-items: center;
-  gap: 4px;
-  padding: 4px var(--space-2);
-  border-bottom: 1px solid var(--border-subtle);
+  gap: 2px;
 }
 
-.file-explorer__view-controls select {
-  font: inherit;
-  font-size: var(--text-xs);
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-  border: 1px solid var(--border-default);
-  border-radius: 3px;
+.file-explorer__view-controls .btn-icon {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.file-explorer__icon-select {
+  position: relative;
+}
+
+.file-explorer__icon-select select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.file-explorer__icon-select:focus-within {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
 }
 
 .file-details {
