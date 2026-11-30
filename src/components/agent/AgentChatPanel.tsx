@@ -1,3 +1,4 @@
+import { readableError } from '../../utils/agentError';
 import { t, useLocale, localizeStatus } from '../../i18n';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
@@ -12,6 +13,7 @@ import {
   agentChatGptManageUsage, agentCreateSession, agentGetConfig, agentGetMcpConfig, agentListSessions, agentRenameSession,
 } from '../../services/tauriIpc';
 import { ToolConfirmModal } from './ToolConfirmModal';
+import { shouldSendOnEnter } from './chatKeyboard';
 import { SkillSelector } from './SkillSelector';
 import { MarkdownMessage, ToolExecutionCard } from './AgentMessageContent';
 
@@ -361,7 +363,9 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
           </details>
           <div className="agent-composer__input">
             <textarea ref={inputRef} rows={1} value={inputPrompt} onChange={(event) => setInputPrompt(event.target.value)} onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); handleSend(); }
+              if (!shouldSendOnEnter(event.nativeEvent)) return;
+              event.preventDefault();
+              handleSend();
             }} placeholder={t('Ask anything about your notebook…')} title={t('Enter to send · Shift+Enter for newline')} disabled={status === 'running'} aria-label={t('Agent prompt')} />
             <div className="agent-composer__actions">
               <span>{t('Shift+Enter for a new line')}</span>
@@ -409,9 +413,4 @@ function formatRelativeTime(value: string): string {
   if (minutes < 60) return t('{count}m ago', { count: minutes });
   if (minutes < 1_440) return t('{count}h ago', { count: Math.round(minutes / 60) });
   return t('{count}d ago', { count: Math.round(minutes / 1_440) });
-}
-
-function readableError(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  return message.replace(/^Error:\s*/i, '').replace(/^Agent error:\s*/i, '');
 }

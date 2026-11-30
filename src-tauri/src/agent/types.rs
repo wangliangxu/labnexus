@@ -8,6 +8,8 @@ pub struct AgentMessage {
     pub id: String,
     pub role: String, // "system", "user", "assistant", "tool"
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_prompt_bytes: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_content: Option<String>,
     /// Exact Responses items for stateless continuation, scoped to their origin.
@@ -29,6 +31,7 @@ impl AgentMessage {
             role: "system".to_string(),
             content: content.into(),
             reasoning_content: None,
+            user_prompt_bytes: None,
             response_replay: None,
             tool_calls: None,
             tool_call_id: None,
@@ -43,6 +46,7 @@ impl AgentMessage {
             role: "user".to_string(),
             content: content.into(),
             reasoning_content: None,
+            user_prompt_bytes: None,
             response_replay: None,
             tool_calls: None,
             tool_call_id: None,
@@ -57,6 +61,7 @@ impl AgentMessage {
             role: "assistant".to_string(),
             content: content.into(),
             reasoning_content: None,
+            user_prompt_bytes: None,
             response_replay: None,
             tool_calls: None,
             tool_call_id: None,
@@ -71,6 +76,7 @@ impl AgentMessage {
             role: "assistant".to_string(),
             content: content.into(),
             reasoning_content: None,
+            user_prompt_bytes: None,
             response_replay: None,
             tool_calls: Some(tool_calls),
             tool_call_id: None,
@@ -89,6 +95,7 @@ impl AgentMessage {
             role: "tool".to_string(),
             content: output.into(),
             reasoning_content: None,
+            user_prompt_bytes: None,
             response_replay: None,
             tool_calls: None,
             tool_call_id: Some(tool_call_id.into()),

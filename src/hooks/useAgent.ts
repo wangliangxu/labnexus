@@ -3,6 +3,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { readableError } from '../utils/agentError';
 import { listen } from '@tauri-apps/api/event';
 import { isTauri } from '@tauri-apps/api/core';
 import type {
@@ -157,7 +158,7 @@ export function useAgent(sessionId: string = 'default'): UseAgentReturn {
       try {
         await agentRunTask(sessionIdRef.current, runId, prompt, context);
       } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : String(e);
+        const msg = readableError(e);
         setError(msg);
         setStatus('error');
         activeRunIdRef.current = null;
@@ -186,7 +187,7 @@ export function useAgent(sessionId: string = 'default'): UseAgentReturn {
           );
         }
       } catch (e: unknown) {
-        const msg = e instanceof Error ? e.message : String(e);
+        const msg = readableError(e);
         setError(msg);
       }
     },
@@ -199,7 +200,7 @@ export function useAgent(sessionId: string = 'default'): UseAgentReturn {
     try {
       await agentCancelTask(sessionIdRef.current, runId, interruptKernel);
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = readableError(e);
       setError(msg);
     }
   }, []);
@@ -215,7 +216,7 @@ export function useAgent(sessionId: string = 'default'): UseAgentReturn {
       setStatus('idle');
       activeRunIdRef.current = null;
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = readableError(e);
       setError(msg);
     }
   }, []);

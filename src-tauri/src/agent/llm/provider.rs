@@ -3,7 +3,9 @@
 //! Handles OpenAI-compatible APIs (DeepSeek, OpenAI) and Local Ollama / llama.cpp HTTP APIs
 //! with real-time SSE streaming for text and tool calls.
 
-use super::responses::{build_responses_payload, read_responses_stream, remote_endpoint};
+use super::responses::{
+    build_responses_payload, read_responses_stream, remote_endpoint, restore_tool_names,
+};
 use crate::agent::config::AiConfig;
 use crate::agent::types::*;
 use crate::error::AppError;
@@ -266,6 +268,7 @@ impl LlmClient {
 
         if use_responses {
             let mut result = read_responses_stream(resp, model, url, on_thought, on_chunk).await?;
+            restore_tool_names(&mut result.message, tools)?;
             if config.remote.auth_mode == "chatgpt" {
                 if let Some(replay) = &mut result.message.response_replay {
                     replay.auth_scope =

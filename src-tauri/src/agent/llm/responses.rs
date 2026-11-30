@@ -5,7 +5,43 @@ use crate::agent::{
 };
 use crate::error::AppError;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+
+// Keep legal names stable and reserve one prefix for aliases of local MCP names.
+fn wire_tool_name(name: &str) -> String {
+    let allowed = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    if !name.is_empty() && name.len() <= 64 && name.chars().all(allowed) && !name.starts_with("ln_")
+    {
+        return name.to_owned();
+    }
+    let label: String = name
+        .chars()
+        .take(36)
+        .map(|c| if allowed(c) { c } else { '_' })
+        .collect();
+    let digest = format!("{:x}", Sha256::digest(name.as_bytes()));
+    format!("ln_{}_{}", label, &digest[..24])
+}
+
+pub(super) fn restore_tool_names(
+    message: &mut AgentMessage,
+    tools: &[ToolDefinition],
+) -> Result<(), AppError> {
+    for call in message.tool_calls.iter_mut().flatten() {
+        let tool = tools
+            .iter()
+            .find(|tool| wire_tool_name(&tool.function.name) == call.function.name)
+            .ok_or_else(|| {
+                AppError::Agent(format!(
+                    "Responses returned unknown tool: {}",
+                    call.function.name
+                ))
+            })?;
+        call.function.name.clone_from(&tool.function.name);
+    }
+    Ok(())
+}
 
 pub(super) fn remote_endpoint(base: &str, responses: bool) -> String {
     let mut base = base.trim().trim_end_matches('/').to_string();
@@ -100,7 +136,7 @@ pub(super) fn build_responses_payload(
     if !tools.is_empty() {
         payload["tools"] =
             json!(tools.iter().map(|tool| json!({
-            "type": "function", "name": tool.function.name,
+            "type": "function", "name": wire_tool_name(&tool.function.name),
             "description": tool.function.description, "parameters": tool.function.parameters,
             "strict": false,
         })).collect::<Vec<_>>());
@@ -163,7 +199,7 @@ fn response_input(
         if let Some(calls) = &message.tool_calls {
             for call in calls {
                 let mut item = json!({"type":"function_call", "call_id":call.id,
-                    "name":call.function.name, "arguments":call.function.arguments});
+                    "name":wire_tool_name(&call.function.name), "arguments":call.function.arguments});
                 if auth_scope.is_some() {
                     item["namespace"] = json!("labnexus");
                 }
@@ -589,7 +625,7 @@ mod tests {
         let tool = ToolDefinition {
             tool_type: "function".into(),
             function: crate::agent::FunctionDefinition {
-                name: "calculate".into(),
+                name: "jupyter.cell.execute".into(),
                 description: "Calculate".into(),
                 parameters: json!({"type":"object","properties":{}}),
             },
@@ -600,12 +636,36 @@ mod tests {
                 AgentMessage::system("instructions"),
                 AgentMessage::user("hello"),
             ],
-            &[tool],
+            std::slice::from_ref(&tool),
         )
         .unwrap();
         assert_eq!(payload["input"][0]["role"], "developer");
         assert_eq!(payload["tools"][0]["type"], "namespace");
-        assert_eq!(payload["tools"][0]["tools"][0]["name"], "calculate");
+        let alias = payload["tools"][0]["tools"][0]["name"].as_str().unwrap();
+        assert!(
+            alias.len() <= 64
+                && alias
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        );
+        let mut call = AgentMessage::assistant_with_tools(
+            "",
+            vec![ToolCall {
+                id: "call-1".into(),
+                call_type: "function".into(),
+                function: FunctionCall {
+                    name: alias.into(),
+                    arguments: "{}".into(),
+                },
+            }],
+        );
+        restore_tool_names(&mut call, &[tool]).unwrap();
+        assert_eq!(
+            call.tool_calls.as_ref().unwrap()[0].function.name,
+            "jupyter.cell.execute"
+        );
+        let history = response_input(&[call], "", "", false, Some("chatgpt:account-a"));
+        assert_eq!(history[0]["name"], alias);
         for key in [
             "max_output_tokens",
             "temperature",
@@ -732,7 +792,16 @@ mod tests {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
             let rs = reasoning(deepseek);
-            let fc = function();
+            let tools = [ToolDefinition {
+                tool_type: "function".into(),
+                function: crate::agent::FunctionDefinition {
+                    name: "jupyter.cell.execute".into(),
+                    description: "Execute cell".into(),
+                    parameters: json!({"type":"object"}),
+                },
+            }];
+            let mut fc = function();
+            fc["name"] = json!(wire_tool_name(&tools[0].function.name));
             let mut fc2 = fc.clone();
             fc2["call_id"] = json!("call_2");
             fc2["id"] = json!("fc_2");
@@ -774,6 +843,7 @@ mod tests {
                     let body: Value =
                         serde_json::from_slice(&request[header_end..header_end + length]).unwrap();
                     assert_eq!(body["store"], false);
+                    assert_eq!(body["tools"][0]["name"], fc_server["name"]);
                     if turn == 1 {
                         assert_eq!(body["input"][1], rs_server);
                         assert_eq!(body["input"][2], fc_server);
@@ -831,7 +901,7 @@ mod tests {
                 .stream_chat_with_thoughts(
                     &config,
                     &history,
-                    &[],
+                    &tools,
                     |chunk| thoughts.push_str(chunk),
                     |_| {},
                 )
@@ -843,12 +913,27 @@ mod tests {
                 first.message.response_replay.as_ref().unwrap().output,
                 vec![rs, fc, fc2]
             );
+            assert!(first
+                .message
+                .tool_calls
+                .as_ref()
+                .unwrap()
+                .iter()
+                .all(|call| call.function.name == "jupyter.cell.execute"));
             history.push(first.message);
-            history.push(AgentMessage::tool_result("call_1", "calculate", "2"));
-            history.push(AgentMessage::tool_result("call_2", "calculate", "2"));
+            history.push(AgentMessage::tool_result(
+                "call_1",
+                "jupyter.cell.execute",
+                "2",
+            ));
+            history.push(AgentMessage::tool_result(
+                "call_2",
+                "jupyter.cell.execute",
+                "2",
+            ));
             let mut streamed = String::new();
             let result = client
-                .stream_chat(&config, &history, &[], |chunk| streamed.push_str(chunk))
+                .stream_chat(&config, &history, &tools, |chunk| streamed.push_str(chunk))
                 .await
                 .unwrap();
             assert_eq!(streamed, "结果为二");
