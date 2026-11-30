@@ -45,6 +45,8 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const [renameTitle, setRenameTitle] = useState<string | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [turnToDelete, setTurnToDelete] = useState<{ sessionId: string; messageId: string } | null>(null);
+  const [deletingTurn, setDeletingTurn] = useState(false);
   const [inputPrompt, setInputPrompt] = useState('');
   const [injectContext, setInjectContext] = useState(true);
   const [excludedContext, setExcludedContext] = useState<string[]>([]);
@@ -62,7 +64,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
 
   const {
     messages, status, currentStreamingThought, currentStreamingAnswer, activeToolCall, error, sendPrompt,
-    confirmTool, cancelTask, clearHistory, dismissError,
+    confirmTool, cancelTask, clearHistory, deleteTurn, dismissError,
   } = useAgent(sessionId);
 
   const refreshSessions = async () => {
@@ -296,7 +298,12 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
 
           {messages.map((message) => {
             if (message.role === 'tool') return null;
-            if (message.role === 'user') return <div key={message.id} className="agent-message agent-message--user"><div>{message.content}</div></div>;
+            if (message.role === 'user') return <div key={message.id} className="agent-message agent-message--user">
+              <button type="button" className="agent-delete-turn" disabled={status === 'running'}
+                title={t('Delete this exchange')} aria-label={t('Delete this exchange')}
+                onClick={() => setTurnToDelete({ sessionId, messageId: message.id })}><Trash2 size={14} /></button>
+              <div>{message.content}</div>
+            </div>;
             return (
               <article key={message.id} className="agent-message agent-message--assistant">
                 <div className="agent-message__avatar"><Sparkles size={14} strokeWidth={1.5} /></div>
@@ -385,6 +392,20 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
       </Suspense>
 
       {renameTitle !== null && <AgentDialog title={t('Rename conversation')} onClose={() => setRenameTitle(null)} actions={<><button type="button" onClick={() => setRenameTitle(null)}>{t('Cancel')}</button><button type="button" className="primary" onClick={renameSession}>{t('Save')}</button></>}><input autoFocus value={renameTitle} onChange={(event) => setRenameTitle(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && void renameSession()} /></AgentDialog>}
+      {turnToDelete?.sessionId === sessionId && <AgentDialog title={t('Delete this exchange?')} onClose={() => { if (!deletingTurn) setTurnToDelete(null); }}
+        actions={<><button type="button" disabled={deletingTurn} onClick={() => setTurnToDelete(null)}>{t('Cancel')}</button>
+          <button type="button" className="danger" disabled={deletingTurn || status === 'running'} onClick={async () => {
+            setDeletingTurn(true);
+            try {
+              await deleteTurn(turnToDelete.messageId);
+              setPanelError(null);
+            } catch (cause) {
+              setPanelError(readableError(cause));
+            } finally {
+              setDeletingTurn(false);
+              setTurnToDelete(null);
+            }
+          }}>{t('Delete')}</button></>}>{t('Remove this question, its replies and tool records from this conversation?')}</AgentDialog>}
       {deleteConfirmOpen && <AgentDialog title={t('Delete this conversation?')} onClose={() => setDeleteConfirmOpen(false)} actions={<><button type="button" onClick={() => setDeleteConfirmOpen(false)}>{t('Cancel')}</button><button type="button" className="danger" onClick={deleteSession}>{t('Delete')}</button></>}><p>{t('This removes the conversation and its history. This action cannot be undone.')}</p></AgentDialog>}
     </>
   );

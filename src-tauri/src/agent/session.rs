@@ -59,7 +59,7 @@ impl AgentSessionStore {
         Ok(store)
     }
 
-    async fn init_at(db_path: PathBuf) -> Result<Self, String> {
+    pub(super) async fn init_at(db_path: PathBuf) -> Result<Self, String> {
         let db_url = format!("sqlite://{}?mode=rwc", db_path.to_string_lossy());
         let pool = SqlitePoolOptions::new()
             .max_connections(5)
@@ -150,6 +150,22 @@ impl AgentSessionStore {
         .execute(&self.pool)
         .await
         .map_err(|error| format!("Failed to save Agent session: {}", error))?;
+        Ok(())
+    }
+
+    pub async fn update_history(
+        &self,
+        session_id: &str,
+        history: &[AgentMessage],
+        summary: &str,
+    ) -> Result<(), String> {
+        let history_json = serde_json::to_string(history).map_err(|err| err.to_string())?;
+        let result = sqlx::query("UPDATE agent_sessions SET history_json = $1, summary = $2, updated_at = $3 WHERE session_id = $4")
+            .bind(history_json).bind(summary).bind(chrono::Utc::now().to_rfc3339()).bind(session_id)
+            .execute(&self.pool).await.map_err(|err| err.to_string())?;
+        if result.rows_affected() == 0 {
+            return Err("Conversation not found".into());
+        }
         Ok(())
     }
 

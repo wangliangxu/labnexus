@@ -287,7 +287,12 @@
   -webkit-user-select: text;
   user-select: text;
 }
-.agent-message--user { justify-content: flex-end; }
+.agent-message--user { justify-content: flex-end; gap: 6px; }
+.agent-delete-turn { align-self: flex-start; flex: none; padding: 6px; color: var(--text-secondary); }
+.agent-delete-turn:hover, .agent-delete-turn:focus-visible { color: var(--text-primary); }
+@media (hover: hover) {
+  .agent-message--user:not(:hover):not(:focus-within) .agent-delete-turn { opacity: 0; }
+}
 .agent-message--user > div { max-width: min(86%, 620px); padding: 9px 12px; border-radius: 13px 13px 3px 13px; background: var(--color-primary); color: white; font-size: 13px; line-height: 1.5; white-space: pre-wrap; box-shadow: 0 4px 14px color-mix(in srgb, var(--color-primary) 18%, transparent); }
 .agent-message--assistant { align-items: flex-start; gap: 8px; }
 .agent-message__avatar { width: 24px; height: 24px; display: grid; place-items: center; flex: none; margin-top: 2px; border: 1px solid var(--border-default); border-radius: 7px; color: var(--color-primary-hover); background: var(--bg-card); }

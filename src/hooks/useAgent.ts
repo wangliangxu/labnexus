@@ -16,6 +16,7 @@ import {
   agentRunTask,
   agentGetHistory,
   agentClearSession,
+  agentDeleteTurn,
   agentConfirmTool,
   agentCancelTask,
 } from '../services/tauriIpc';
@@ -33,6 +34,7 @@ export interface UseAgentReturn {
   confirmTool: (approved: boolean, scope?: 'once' | 'session') => Promise<void>;
   cancelTask: (interruptKernel?: boolean) => Promise<void>;
   clearHistory: () => Promise<void>;
+  deleteTurn: (messageId: string) => Promise<void>;
   dismissError: () => void;
 }
 
@@ -48,11 +50,16 @@ export function useAgent(sessionId: string = 'default'): UseAgentReturn {
   const activeRunIdRef = useRef<string | null>(null);
   sessionIdRef.current = sessionId;
 
+  const historyRequest = useRef(0);
+
   // Load initial history
   const refreshHistory = useCallback(async () => {
     if (!isTauri()) return;
     try {
-      const history = await agentGetHistory(sessionIdRef.current);
+      const id = sessionIdRef.current;
+      const request = ++historyRequest.current;
+      const history = await agentGetHistory(id);
+      if (id !== sessionIdRef.current || request !== historyRequest.current) return;
       // Filter out system messages from UI
       setMessages(history.filter((m) => m.role !== 'system'));
     } catch (e: unknown) {
@@ -232,6 +239,11 @@ export function useAgent(sessionId: string = 'default'): UseAgentReturn {
     confirmTool,
     cancelTask,
     clearHistory,
+    deleteTurn: async (messageId) => {
+      const id = sessionId;
+      await agentDeleteTurn(id, messageId);
+      if (id === sessionIdRef.current) await refreshHistory();
+    },
     dismissError: () => setError(null),
   };
 }

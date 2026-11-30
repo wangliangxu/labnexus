@@ -114,6 +114,7 @@ pub fn run() {
             commands::agent::agent_mcp_get_prompt,
             commands::agent::agent_get_history,
             commands::agent::agent_clear_session,
+            commands::agent::agent_delete_turn,
             commands::agent::agent_list_sessions,
             commands::agent::agent_create_session,
             commands::agent::agent_rename_session,

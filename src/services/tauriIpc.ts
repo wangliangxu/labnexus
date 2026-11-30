@@ -340,6 +340,10 @@ export async function agentGetHistory(
   return invoke('agent_get_history', { sessionId });
 }
 
+export async function agentDeleteTurn(sessionId: string, messageId: string): Promise<void> {
+  return invoke('agent_delete_turn', { sessionId, messageId });
+}
+
 export async function agentClearSession(sessionId: string): Promise<void> {
   return invoke('agent_clear_session', { sessionId });
 }

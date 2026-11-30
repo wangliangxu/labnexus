@@ -120,6 +120,12 @@ export function ChatGptSettings({ value, onChange }: {
     </label>
     {selected?.connected && !loadingModels && !models.length && <button type="button" disabled={busy}
       className={buttonClass} onClick={() => setNonce((n) => n + 1)}>{t('Retry loading models')}</button>}
+    <label className="block space-y-1">
+      <span className="text-xs text-nb-text-secondary">{t('Stream idle timeout (seconds)')}</span>
+      <input type="number" min={1} max={600} value={value.timeout_seconds || ''}
+        onChange={(event) => onChange({ ...value, timeout_seconds: Number(event.target.value) })}
+        className="w-full rounded-lg border border-dark-border bg-dark-bg px-3 py-2 text-sm" />
+    </label>
     {modelError && <p role="alert" className="text-xs text-red-400 break-words">{modelError}</p>}
     {(error || status?.error) && <p role="alert" className="text-xs text-red-400 break-words">{error || status?.error}</p>}
     <p className="text-xs text-nb-text-secondary">{t('Save AI settings to use the selected account and model. Subscription limits do not switch requests to paid API billing.')}</p>

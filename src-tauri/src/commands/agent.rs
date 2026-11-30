@@ -234,6 +234,15 @@ pub async fn agent_get_history(
     state.agent.get_history(&session_id).await
 }
 
+#[tauri::command]
+pub async fn agent_delete_turn(
+    state: State<'_, AppState>,
+    session_id: String,
+    message_id: String,
+) -> Result<(), AppError> {
+    state.agent.delete_turn(&session_id, &message_id).await
+}
+
 /// Clear conversation history for a session.
 #[tauri::command]
 pub async fn agent_clear_session(

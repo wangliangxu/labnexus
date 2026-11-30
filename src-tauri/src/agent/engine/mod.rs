@@ -184,6 +184,45 @@ impl AgentEngine {
             .map_err(AppError::Agent)
     }
 
+    pub async fn delete_turn(&self, session_id: &str, message_id: &str) -> Result<(), AppError> {
+        // Keep a new run from reading this history until the deletion is committed.
+        let runs = self.active_runs.read().await;
+        if runs.contains_key(session_id) {
+            return Err(AppError::Agent(
+                "Wait for the current reply to finish".into(),
+            ));
+        }
+        self.ensure_session_loaded(session_id).await?;
+        let store = self.get_session_store().await?;
+        let mut sessions = self.sessions.write().await;
+        let session = sessions
+            .get_mut(session_id)
+            .ok_or_else(|| AppError::Agent("Conversation not found".into()))?;
+        let start = session
+            .history
+            .iter()
+            .position(|m| m.id == message_id && m.role == "user")
+            .ok_or_else(|| AppError::Agent("Conversation turn not found".into()))?;
+        let end = session.history[start + 1..]
+            .iter()
+            .position(|m| m.role == "user")
+            .map_or(session.history.len(), |offset| start + 1 + offset);
+        let mut history = session.history.clone();
+        history.drain(start..end);
+        let summary = if history.iter().map(message_token_estimate).sum::<usize>() > 12_000 {
+            build_session_summary(&history)
+        } else {
+            String::new()
+        };
+        store
+            .update_history(session_id, &history, &summary)
+            .await
+            .map_err(AppError::Agent)?;
+        session.history = history;
+        session.summary = summary;
+        Ok(())
+    }
+
     /// Clear conversation history for a session.
     pub async fn clear_session(&self, session_id: &str) -> Result<(), AppError> {
         let _ = self.cancel_task(session_id, None).await;
@@ -957,6 +996,53 @@ mod tests {
         redact_json, redact_trace_text, truncate_text,
     };
     use crate::agent::types::AgentMessage;
+
+    #[tokio::test]
+    async fn deletes_only_the_selected_exchange_after_reload() {
+        use super::{AgentEngine, AgentSessionStore, PersistedAgentSession};
+        let path = std::env::temp_dir().join(format!("turn-{}.db", uuid::Uuid::new_v4()));
+        let store = AgentSessionStore::init_at(path.clone()).await.unwrap();
+        let history = vec![
+            AgentMessage::system("system"),
+            AgentMessage::user("same question"),
+            AgentMessage::user("same question"),
+            AgentMessage::assistant("tool request"),
+            AgentMessage::tool_result("call", "tool", "result"),
+            AgentMessage::assistant("answer"),
+            AgentMessage::user("same question"),
+        ];
+        let ids: Vec<_> = history.iter().map(|m| m.id.clone()).collect();
+        store
+            .save(&PersistedAgentSession {
+                session_id: "session".into(),
+                title: "My notebook".into(),
+                history,
+                context: Default::default(),
+                summary: "obsolete".into(),
+                created_at: String::new(),
+                updated_at: chrono::Utc::now().to_rfc3339(),
+            })
+            .await
+            .unwrap();
+        let engine = AgentEngine::new();
+        *engine.session_store.write().await = Some(store.clone());
+        assert!(engine.delete_turn("session", &ids[3]).await.is_err());
+        engine.delete_turn("session", &ids[2]).await.unwrap();
+        engine.sessions.write().await.clear();
+        let saved = engine.get_history("session").await.unwrap();
+        assert_eq!(
+            saved.iter().map(|m| &m.id).collect::<Vec<_>>(),
+            vec![&ids[0], &ids[1], &ids[6]]
+        );
+        engine.delete_turn("session", &ids[6]).await.unwrap();
+        engine.delete_turn("session", &ids[1]).await.unwrap();
+        let empty = store.load("session").await.unwrap().unwrap();
+        assert_eq!(empty.history.len(), 1);
+        assert_eq!(empty.title, "My notebook");
+        assert!(empty.summary.is_empty());
+        store.close().await;
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn truncation_is_unicode_safe() {
