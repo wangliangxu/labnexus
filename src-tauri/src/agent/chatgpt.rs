@@ -748,14 +748,25 @@ pub async fn access(profile_id: &str) -> Result<Access, String> {
         profile_id: id,
     })
 }
+fn model_catalog_error(error: reqwest::Error) -> &'static str {
+    if error.is_timeout() {
+        "ChatGPT model catalog request timed out"
+    } else if error.is_connect() {
+        "Unable to connect to the ChatGPT model catalog. Check the ChatGPT proxy settings."
+    } else {
+        "Unable to read the ChatGPT model catalog"
+    }
+}
+
 pub async fn models(profile_id: &str) -> Result<Vec<Model>, String> {
     let access = access(profile_id).await?;
     let response = client()?
         .get(format!("{}/models", API_BASE))
+        .timeout(Duration::from_secs(120))
         .bearer_auth(access.token)
         .send()
         .await
-        .map_err(|_| "Unable to load ChatGPT models")?;
+        .map_err(model_catalog_error)?;
     if !response.status().is_success() {
         return Err(format!(
             "ChatGPT model catalog unavailable (HTTP {}); check account access",
@@ -765,7 +776,7 @@ pub async fn models(profile_id: &str) -> Result<Vec<Model>, String> {
     let value: Value = response
         .json()
         .await
-        .map_err(|_| "Invalid ChatGPT model catalog")?;
+        .map_err(model_catalog_error)?;
     Ok(value["models"]
         .as_array()
         .ok_or("ChatGPT account did not return a model catalog")?

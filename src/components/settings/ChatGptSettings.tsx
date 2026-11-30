@@ -7,6 +7,14 @@ import {
 } from '../../services/tauriIpc';
 
 const WELCOME_KEY = 'labnexus:chatgpt-plan-welcome';
+function chatGptError(cause: unknown): string {
+  if (typeof cause === 'string') return cause;
+  if (cause && typeof cause === 'object' && 'message' in cause && typeof cause.message === 'string') {
+    return cause.message;
+  }
+  return t('ChatGPT request failed');
+}
+
 export function ChatGptSettings({ value, onChange }: {
   value: RemoteApiConfig; onChange: (remote: RemoteApiConfig) => void;
 }) {
@@ -15,6 +23,7 @@ export function ChatGptSettings({ value, onChange }: {
   const [busy, setBusy] = useState(false);
   const [loadingModels, setLoadingModels] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [modelError, setModelError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const [welcome, setWelcome] = useState(false);
   const current = useRef({ value, onChange });
@@ -40,7 +49,7 @@ export function ChatGptSettings({ value, onChange }: {
         }
         wasPending = next.pending;
         if (next.pending) timer = setTimeout(refresh, 1500);
-      } catch (cause) { if (!disposed) setError(String(cause)); }
+      } catch (cause) { if (!disposed) setError(chatGptError(cause)); }
     };
     void refresh();
     return () => { disposed = true; clearTimeout(timer); };
@@ -48,6 +57,7 @@ export function ChatGptSettings({ value, onChange }: {
 
   useEffect(() => {
     let disposed = false;
+    setModelError(null);
     setModels([]);
     setLoadingModels(false);
     if (!selected?.connected) return;
@@ -55,12 +65,11 @@ export function ChatGptSettings({ value, onChange }: {
     void agentChatGptModels(selectedId).then((catalog) => {
       if (disposed) return;
       setModels(catalog);
-      setError(null);
       const props = current.current;
       if (catalog.length && !catalog.some((model) => model.slug === props.value.chatgpt_model)) {
         props.onChange({ ...props.value, chatgpt_model: catalog[0].slug, thinking_mode: 'auto' });
       }
-    }).catch((cause) => { if (!disposed) setError(String(cause)); })
+    }).catch((cause) => { if (!disposed) setModelError(chatGptError(cause)); })
       .finally(() => { if (!disposed) setLoadingModels(false); });
     return () => { disposed = true; };
   }, [selectedId, selected?.connected, nonce]);
@@ -68,7 +77,7 @@ export function ChatGptSettings({ value, onChange }: {
   const action = async (operation: () => Promise<unknown>) => {
     setBusy(true); setError(null);
     try { await operation(); setNonce((value) => value + 1); }
-    catch (cause) { setError(String(cause)); }
+    catch (cause) { setError(chatGptError(cause)); }
     finally { setBusy(false); }
   };
   const buttonClass = 'rounded-lg border border-dark-border px-3 py-2 text-xs hover:bg-dark-border disabled:opacity-50';
@@ -105,10 +114,13 @@ export function ChatGptSettings({ value, onChange }: {
       <select value={value.chatgpt_model || 'gpt-6.1-sol'} disabled={busy || loadingModels || !models.length}
         onChange={(event) => onChange({ ...value, chatgpt_model: event.target.value, thinking_mode: 'auto' })}
         className="w-full rounded-lg border border-dark-border bg-dark-bg px-3 py-2 text-sm disabled:opacity-50">
-        {!models.length && <option value={value.chatgpt_model || 'gpt-6.1-sol'}>{loadingModels ? t('Loading models...') : t('Sign in to load available models')}</option>}
+        {!models.length && <option value={value.chatgpt_model || 'gpt-6.1-sol'}>{loadingModels ? t('Loading models...') : selected?.connected ? (modelError ? t('Could not load models') : t('No models available')) : t('Sign in to load available models')}</option>}
         {models.map((model) => <option value={model.slug} key={model.slug}>{model.display_name}</option>)}
       </select>
     </label>
+    {selected?.connected && !loadingModels && !models.length && <button type="button" disabled={busy}
+      className={buttonClass} onClick={() => setNonce((n) => n + 1)}>{t('Retry loading models')}</button>}
+    {modelError && <p role="alert" className="text-xs text-red-400 break-words">{modelError}</p>}
     {(error || status?.error) && <p role="alert" className="text-xs text-red-400 break-words">{error || status?.error}</p>}
     <p className="text-xs text-nb-text-secondary">{t('Save AI settings to use the selected account and model. Subscription limits do not switch requests to paid API billing.')}</p>
     {welcome && <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-6" style={{ zIndex: 'calc(var(--z-modal) + 1)' }}>
