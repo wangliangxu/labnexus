@@ -76,6 +76,9 @@ export function TerminalSelector({
     try {
       setLoading(true);
       const newTerm = await jupyterCreateTerminal(serverId, cwd);
+      setTerminals((current) =>
+        current.some((term) => term.name === newTerm.name) ? current : [...current, newTerm]
+      );
       onSelectTerminal(newTerm.name);
     } catch (err: any) {
       setError(
@@ -83,6 +86,7 @@ export function TerminalSelector({
           ? err
           : err.message || t('Failed to create terminal')
       );
+    } finally {
       setLoading(false);
     }
   };
