@@ -489,11 +489,13 @@ where
     let mut decoder = SseDecoder::default();
     let mut state = ResponseStream::default();
     let mut size = 0usize;
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| transient_error(format!("Error reading Responses stream: {}", error)))?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        if error.is_timeout() {
+            transient_error("Timed out waiting for the next Responses stream chunk")
+        } else {
+            transient_error(format!("Error reading Responses stream: {}", error))
+        }
+    })? {
         size = size.saturating_add(chunk.len());
         if size > 20 * 1024 * 1024 {
             return Err(AppError::Agent(
@@ -783,6 +785,51 @@ mod tests {
             let input = response_input(&history, model, endpoint, false, None);
             assert!(!input.iter().any(|item| item["type"] == "reasoning"));
             assert_eq!(input[0]["type"], "function_call");
+        }
+    }
+
+    #[tokio::test]
+    async fn remote_stream_timeout_measures_idle_time() {
+        use std::time::Duration;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        for stalled in [false, true] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut config = AiConfig::default();
+            config.remote.base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+            config.remote.timeout_seconds = 1;
+            config.resilience.fallback_enabled = false;
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0; 4096];
+                assert!(socket.read(&mut buf).await.unwrap() > 0);
+                socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n: start\n\n").await.unwrap();
+                if stalled {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    return;
+                }
+                for _ in 0..4 {
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                    socket.write_all(b": heartbeat\n\n").await.unwrap();
+                }
+                socket
+                    .write_all(event(completed(vec![answer("ok")])).as_bytes())
+                    .await
+                    .unwrap();
+            });
+            let result = LlmClient::new()
+                .stream_chat(&config, &[AgentMessage::user("hi")], &[], |_| {})
+                .await;
+            if stalled {
+                assert!(result
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("Timed out waiting"));
+            } else {
+                assert_eq!(result.unwrap().message.content, "ok");
+            }
+            server.await.unwrap();
         }
     }
 

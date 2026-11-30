@@ -1,6 +1,6 @@
 [package]
 name = "labnexus"
-version = "0.7.2"
+version = "0.7.3"
 description = "LabNexus — Remote JupyterLab Client with AI Agent"
 authors = ["wangliangxu"]
 edition = "2021"

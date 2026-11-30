@@ -36,8 +36,15 @@ pub struct LlmChatResult {
 pub struct LlmClient {
     http: Client,
     direct_http: Client,
-    remote_http: Arc<Mutex<Option<(crate::agent::network::AiProxyConfig, bool, Client)>>>,
+    remote_http: Arc<Mutex<Option<RemoteClientCache>>>,
     circuits: Arc<Mutex<HashMap<String, CircuitState>>>,
+}
+
+struct RemoteClientCache {
+    proxy: crate::agent::network::AiProxyConfig,
+    loopback: bool,
+    read_timeout: Duration,
+    client: Client,
 }
 
 #[derive(Debug, Clone)]
@@ -650,17 +657,26 @@ impl LlmClient {
     async fn remote_client(&self, config: &AiConfig, target: &str) -> Result<Client, AppError> {
         let proxy = config.network.for_auth(&config.remote.auth_mode);
         let loopback = crate::agent::network::is_loopback(target);
+        let read_timeout = Duration::from_secs(config.remote.timeout_seconds.max(1));
         let mut cache = self.remote_http.lock().await;
-        if let Some((saved, saved_loopback, client)) = &*cache {
-            if saved == proxy && *saved_loopback == loopback {
-                return Ok(client.clone());
+        if let Some(saved) = &*cache {
+            if &saved.proxy == proxy
+                && saved.loopback == loopback
+                && saved.read_timeout == read_timeout
+            {
+                return Ok(saved.client.clone());
             }
         }
         let client = crate::agent::network::client_builder(proxy, target)?
-            .timeout(Duration::from_secs(300))
+            .read_timeout(read_timeout)
             .build()
             .map_err(|_| AppError::Agent("Unable to initialize AI proxy client".into()))?;
-        *cache = Some((proxy.clone(), loopback, client.clone()));
+        *cache = Some(RemoteClientCache {
+            proxy: proxy.clone(),
+            loopback,
+            read_timeout,
+            client: client.clone(),
+        });
         Ok(client)
     }
 
@@ -674,7 +690,8 @@ impl LlmClient {
         timeout_seconds: u64,
     ) -> Result<reqwest::Response, AppError> {
         self.ensure_circuit_closed(provider_key).await?;
-        let client = if provider_key.starts_with("remote:") {
+        let remote = provider_key.starts_with("remote:");
+        let client = if remote {
             self.remote_client(config, url).await?
         } else if crate::agent::network::is_loopback(url) {
             self.direct_http.clone()
@@ -683,10 +700,10 @@ impl LlmClient {
         };
         let max_retries = config.resilience.max_retries.min(8);
         for attempt in 0..=max_retries {
-            let mut request = client
-                .post(url)
-                .timeout(Duration::from_secs(timeout_seconds.max(1)))
-                .json(payload);
+            let mut request = client.post(url).json(payload);
+            if !remote {
+                request = request.timeout(Duration::from_secs(timeout_seconds.max(1)));
+            }
             if let Some(value) = &authorization {
                 request = request.header("Authorization", value);
             }
