@@ -6,6 +6,7 @@ export interface NotebookTocHeading {
   cellIndex: number;
   line: number;
   level: number;
+  number: string;
   text: string;
 }
 
@@ -39,6 +40,9 @@ function stripClosingHashes(text: string): string {
 export function extractNotebookToc(cells: Cell[]): NotebookTocHeading[] {
   const headings: NotebookTocHeading[] = [];
 
+  const ancestors: { level: number; number: number; children: number }[] = [];
+  let rootCount = 0;
+
   cells.forEach((cell, cellIndex) => {
     if (cell.cell_type !== 'markdown') return;
 
@@ -71,12 +75,19 @@ export function extractNotebookToc(cells: Cell[]): NotebookTocHeading[] {
       if (!text) return;
 
       const cellId = cell.id || `cell-${cellIndex}`;
+      const level = headingMatch[1].length;
+      while (ancestors.length && ancestors[ancestors.length - 1].level >= level) {
+        ancestors.pop();
+      }
+      const parent = ancestors[ancestors.length - 1];
+      ancestors.push({ level, number: parent ? ++parent.children : ++rootCount, children: 0 });
       headings.push({
         id: `${cellId}:${lineIndex}`,
         cellId,
         cellIndex,
         line: lineIndex,
-        level: headingMatch[1].length,
+        level,
+        number: ancestors.map(item => item.number).join('.'),
         text,
       });
     });

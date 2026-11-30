@@ -154,6 +154,7 @@ export const zhCN = {
   '+ Add Code Cell': '+ 添加代码单元格',
   '+ Add Markdown Cell': '+ 添加 Markdown 单元格',
   'No markdown headings': '暂无 Markdown 标题',
+  'Show heading numbers': '显示标题序号',
   'Notebook headings': 'Notebook 标题',
   'Expand': '展开',
   'Collapse': '折叠',

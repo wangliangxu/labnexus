@@ -27,8 +27,11 @@ const cellBtn =
   'hover:border-nb-btn-hover-border hover:bg-nb-btn-hover ' +
   'disabled:opacity-45 disabled:cursor-default transition-colors';
 
+import type { NotebookTocHeading } from './notebookToc';
+
 interface CellEditorProps {
   cell: Cell;
+  numberedHeadings?: NotebookTocHeading[];
   index: number;
   isActive: boolean;
   isExecuting?: boolean;
@@ -50,6 +53,7 @@ interface CellEditorProps {
 
 const CellEditorComponent: React.FC<CellEditorProps> = ({
   cell,
+  numberedHeadings,
   index,
   isActive,
   isExecuting = false,
@@ -191,8 +195,8 @@ const CellEditorComponent: React.FC<CellEditorProps> = ({
     if (!isMarkdown) return '';
     const raw = draftSource.trim();
     if (!raw) return `<p class="nb-md-placeholder">${t('Double-click to edit…')}</p>`;
-    return renderNotebookMarkdown(raw);
-  }, [isMarkdown, draftSource, locale]);
+    return renderNotebookMarkdown(draftSource, numberedHeadings);
+  }, [isMarkdown, draftSource, locale, numberedHeadings]);
 
   const extensions = useMemo(() => {
     const exitEditOnRun = () => {
@@ -400,6 +404,7 @@ export const CellEditor = React.memo(
   CellEditorComponent,
   (prev, next) =>
     prev.cell === next.cell &&
+    prev.numberedHeadings === next.numberedHeadings &&
     prev.index === next.index &&
     prev.isActive === next.isActive &&
     prev.isExecuting === next.isExecuting &&

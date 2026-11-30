@@ -1,3 +1,4 @@
+import type { NotebookTocHeading } from './notebookToc';
 import katex from 'katex';
 import { Marked, type Tokens } from 'marked';
 import markedCjkFriendly from 'marked-cjk-friendly';
@@ -47,7 +48,14 @@ const markdown = new Marked({ gfm: true, breaks: true }, markedCjkFriendly(), {
   ],
 });
 
-export function renderNotebookMarkdown(source: string): string {
+export function renderNotebookMarkdown(source: string, headings?: NotebookTocHeading[]): string {
+  if (headings?.length) {
+    const lines = source.split(/\r?\n/);
+    for (const { line, number } of headings) {
+      if (lines[line]) lines[line] = lines[line].replace(/^(#{1,6}[ \t]+)/, `$1${number} `);
+    }
+    source = lines.join('\n');
+  }
   const html = markdown.parse(source, { async: false });
   return sanitizeRichHtml(html, { allowImages: true, allowSvg: true, allowMathMl: true });
 }

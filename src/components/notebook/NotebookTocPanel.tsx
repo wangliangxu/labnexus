@@ -1,6 +1,6 @@
 import { t } from '../../i18n';
 import React, { useCallback, useMemo, useState } from 'react';
-import { ChevronDown, TableOfContents } from 'lucide-react';
+import { ChevronDown, ListOrdered, TableOfContents } from 'lucide-react';
 import {
   headingHasNestedChildren,
   resolveVisibleTocHeadings,
@@ -8,6 +8,8 @@ import {
 } from './notebookToc';
 
 interface NotebookTocPanelProps {
+  showHeadingNumbers: boolean;
+  onToggleNumbers: () => void;
   notebookName?: string;
   headings: NotebookTocHeading[];
   activeHeadingId: string | null;
@@ -15,6 +17,8 @@ interface NotebookTocPanelProps {
 }
 
 export const NotebookTocPanel: React.FC<NotebookTocPanelProps> = ({
+  showHeadingNumbers,
+  onToggleNumbers,
   notebookName,
   headings,
   activeHeadingId,
@@ -51,7 +55,16 @@ export const NotebookTocPanel: React.FC<NotebookTocPanelProps> = ({
             </div>
           )}
         </div>
-        <TableOfContents size={15} className="nb-toc-panel__icon" />
+        <button
+          type="button"
+          className="nb-toc-panel__numbering"
+          aria-label={t('Show heading numbers')}
+          title={t('Show heading numbers')}
+          aria-pressed={showHeadingNumbers}
+          onClick={onToggleNumbers}
+        >
+          <ListOrdered size={15} />
+        </button>
       </div>
 
       {headings.length === 0 ? (
@@ -99,7 +112,7 @@ export const NotebookTocPanel: React.FC<NotebookTocPanelProps> = ({
                   className="nb-toc-tree__label"
                   onClick={() => onSelectHeading(heading.id)}
                 >
-                  {heading.text}
+                  {showHeadingNumbers && heading.number + ' '}{heading.text}
                 </button>
               </div>
             );

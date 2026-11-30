@@ -116,6 +116,7 @@ function App() {
   }>({});
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [settingsTab, setSettingsTab] = useState<'global' | 'ai'>('global');
+  const [showHeadingNumbers, setShowHeadingNumbers] = useState(false);
   const [notebookToc, setNotebookToc] = useState<
     NotebookTocState & { tabId: string | null }
   >({
@@ -432,6 +433,8 @@ function App() {
       return (
         <NotebookTocPanel
           notebookName={activeTab?.type === 'notebook' ? activeTab.title : undefined}
+          showHeadingNumbers={showHeadingNumbers}
+          onToggleNumbers={() => setShowHeadingNumbers(current => !current)}
           headings={headings}
           activeHeadingId={isNotebookTocCurrent ? notebookToc.activeHeadingId : null}
           onSelectHeading={handleTocHeadingSelect}
@@ -779,6 +782,7 @@ function App() {
                           onClose={() => handleCloseTab(tab.id)}
                           onDirtyChange={(dirty) => handleTabDirtyChange(tab.id, dirty)}
                           onContextChange={handleWorkspaceContextChange}
+                          showHeadingNumbers={showHeadingNumbers}
                           tocOwnerId={isCurrent ? tab.id : undefined}
                           tocScrollRequest={isCurrent ? tocScrollRequest : null}
                           onTocChange={handleNotebookTocChange}

@@ -69,6 +69,7 @@ interface NotebookEditorProps {
   onClose?: () => void;
   onDirtyChange?: (isDirty: boolean) => void;
   onContextChange?: (ctx: AgentChatContext) => void;
+  showHeadingNumbers?: boolean;
   tocOwnerId?: string;
   tocScrollRequest?: NotebookTocScrollRequest | null;
   onTocChange?: (ownerId: string, state: NotebookTocState) => void;
@@ -97,6 +98,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   isActiveTab = true,
   onDirtyChange,
   onContextChange,
+  showHeadingNumbers = false,
   tocOwnerId,
   tocScrollRequest,
   onTocChange,
@@ -321,6 +323,17 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   const canRunCode = kernel.isReady;
   const activeCellType = cells[activeCellIndex]?.cell_type || 'code';
   const tocHeadings = useMemo(() => extractNotebookToc(cells), [cells]);
+  const numberedHeadingsByCell = useMemo(() => {
+    const byCell = new Map<number, typeof tocHeadings>();
+    if (showHeadingNumbers) {
+      for (const heading of tocHeadings) {
+        const entries = byCell.get(heading.cellIndex);
+        if (entries) entries.push(heading);
+        else byCell.set(heading.cellIndex, [heading]);
+      }
+    }
+    return byCell;
+  }, [showHeadingNumbers, tocHeadings]);
   const activeTocHeadingId = useMemo(
     () => resolveActiveTocHeadingId(tocHeadings, cursorPosition),
     [cursorPosition, tocHeadings]
@@ -1124,6 +1137,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
                 >
                   <CellEditor
                     cell={cell}
+                    numberedHeadings={numberedHeadingsByCell.get(idx)}
                     index={idx}
                     isActive={idx === activeCellIndex}
                     isExecuting={Boolean(cell.id && executingCellIds.includes(cell.id))}
