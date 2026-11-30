@@ -65,6 +65,8 @@ import {
 import './index.css';
 import './components/agent/Agent.css';
 
+const headingNumbersStorageKey = 'labnexus:show-heading-numbers';
+
 function App() {
   useLocale();
   const {
@@ -116,7 +118,23 @@ function App() {
   }>({});
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [settingsTab, setSettingsTab] = useState<'global' | 'ai'>('global');
-  const [showHeadingNumbers, setShowHeadingNumbers] = useState(false);
+  const [showHeadingNumbers, setShowHeadingNumbers] = useState(() => {
+    try {
+      return localStorage.getItem(headingNumbersStorageKey) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleHeadingNumbers = () => {
+    const next = !showHeadingNumbers;
+    setShowHeadingNumbers(next);
+    try {
+      localStorage.setItem(headingNumbersStorageKey, String(next));
+    } catch {
+      // Keep the toggle usable when local storage is unavailable.
+    }
+  };
   const [notebookToc, setNotebookToc] = useState<
     NotebookTocState & { tabId: string | null }
   >({
@@ -434,7 +452,7 @@ function App() {
         <NotebookTocPanel
           notebookName={activeTab?.type === 'notebook' ? activeTab.title : undefined}
           showHeadingNumbers={showHeadingNumbers}
-          onToggleNumbers={() => setShowHeadingNumbers(current => !current)}
+          onToggleNumbers={toggleHeadingNumbers}
           headings={headings}
           activeHeadingId={isNotebookTocCurrent ? notebookToc.activeHeadingId : null}
           onSelectHeading={handleTocHeadingSelect}
