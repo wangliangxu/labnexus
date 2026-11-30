@@ -77,15 +77,6 @@ impl TerminalWsManager {
 
         let (tx, mut rx) = mpsc::channel::<String>(100);
 
-        let _ = app.emit(
-            "jupyter:terminal_status",
-            serde_json::json!({
-                "server_id": &config.id,
-                "terminal_name": terminal_name,
-                "status": "connected",
-            }),
-        );
-
         let t_name_write = terminal_name.to_string();
         let s_id_write = config.id.clone();
         let app_write = app.clone();
@@ -195,6 +186,15 @@ impl TerminalWsManager {
                 },
             );
         }
+
+        let _ = app.emit(
+            "jupyter:terminal_status",
+            serde_json::json!({
+                "server_id": &config.id,
+                "terminal_name": terminal_name,
+                "status": "connected",
+            }),
+        );
 
         Ok(())
     }

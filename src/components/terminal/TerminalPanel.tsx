@@ -39,7 +39,6 @@ interface TerminalPanelProps {
 export function TerminalPanel({ serverId, terminalName, onClose }: TerminalPanelProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
-  const fitAddonRef = useRef<FitAddon | null>(null);
 
   const { status, error, connect, sendInput, resize } = useTerminal({
     serverId,
@@ -70,7 +69,6 @@ export function TerminalPanel({ serverId, terminalName, onClose }: TerminalPanel
     fitAddon.fit();
 
     termRef.current = term;
-    fitAddonRef.current = fitAddon;
 
     const themeObserver = new MutationObserver(() => {
       term.options.theme = readTerminalTheme();
@@ -84,17 +82,10 @@ export function TerminalPanel({ serverId, terminalName, onClose }: TerminalPanel
     // Connect to WebSocket
     connect();
 
-    // Resize observer
-    const observer = new ResizeObserver(() => {
-      try {
-        fitAddon.fit();
-        if (term.rows && term.cols) {
-          resize(term.rows, term.cols);
-        }
-      } catch (e) {
-        // ignore resize error during unmount
-      }
+    term.onResize(({ rows, cols }) => {
+      void resize(rows, cols);
     });
+    const observer = new ResizeObserver(() => fitAddon.fit());
 
     observer.observe(containerRef.current);
 
@@ -103,9 +94,16 @@ export function TerminalPanel({ serverId, terminalName, onClose }: TerminalPanel
       themeObserver.disconnect();
       term.dispose();
       termRef.current = null;
-      fitAddonRef.current = null;
     };
   }, [terminalName, serverId]);
+
+  // The initial fit can happen before the transport accepts resize messages.
+  useEffect(() => {
+    const term = termRef.current;
+    if (status === 'connected' && term) {
+      void resize(term.rows, term.cols);
+    }
+  }, [status, resize]);
 
   return (
     <div className="flex flex-col h-full w-full bg-dark-surface text-nb-text">
@@ -156,7 +154,9 @@ export function TerminalPanel({ serverId, terminalName, onClose }: TerminalPanel
       )}
 
       {/* Terminal Canvas Container */}
-      <div ref={containerRef} className="flex-1 w-full p-2 overflow-hidden" />
+      <div className="flex-1 min-h-0 w-full p-2 overflow-hidden">
+        <div ref={containerRef} className="h-full w-full" />
+      </div>
     </div>
   );
 }
