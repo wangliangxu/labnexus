@@ -32,6 +32,8 @@ export const zhCN = {
   'Restart server': '重启服务器',
   'Text editor for {name} coming soon': '{name} 的文本编辑功能即将推出',
   'Close File': '关闭文件',
+  'File view': '文件视图',
+  'Compact list': '紧凑列表',
   'Detailed list': '详细列表',
   'Sort by': '排序依据',
   'File name': '文件名',

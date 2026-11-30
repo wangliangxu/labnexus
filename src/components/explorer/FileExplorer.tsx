@@ -13,7 +13,6 @@ import {
 } from 'react';
 import {
   FilePlus2,
-  List,
   ArrowUp,
   ArrowDown,
   FolderPlus,
@@ -55,6 +54,12 @@ import {
   type TreeNode,
 } from './fileExplorerTree';
 import './FileExplorer.css';
+
+const detailColumns = [
+  { key: 'name', label: 'File name' },
+  { key: 'size', label: 'File size' },
+  { key: 'modified', label: 'Modified time' },
+] as const;
 
 interface FileExplorerProps {
   activeServer: ServerConnection | null;
@@ -99,7 +104,8 @@ export function FileExplorer({
   const [deletingPath, setDeletingPath] = useState<string | null>(null);
   const [isMutating, setIsMutating] = useState(false);
 
-  const [detailed, setDetailed] = useState(false);
+  const [view, setView] = useState<'compact' | 'details'>('compact');
+  const detailed = view === 'details';
   const [sortKey, setSortKey] = useState<ExplorerSortKey>('name');
   const [descending, setDescending] = useState(false);
   const [grouping, setGrouping] = useState<ExplorerGrouping>('folders');
@@ -524,13 +530,13 @@ export function FileExplorer({
               <>
                 <div className="file-item__name" title={node.path}>
                   <div className="truncate">{node.name}</div>
-                  {detailed && (
-                    <div className="file-item__details">
-                      <span title={t('File size')}>{bytes === undefined ? '—' : formatFileSize(bytes)}</span>
-                      <span title={t('Modified time')}>{time === undefined ? '—' : dateFormat.format(time)}</span>
-                    </div>
-                  )}
                 </div>
+                {detailed && (
+                  <>
+                    <span className="file-item__size">{bytes === undefined ? '—' : formatFileSize(bytes)}</span>
+                    <span className="file-item__modified">{time === undefined ? '—' : dateFormat.format(time)}</span>
+                  </>
+                )}
                 {node.isLoading && (
                   <Loader2 size={12} className="file-item__spinner animate-spin shrink-0" />
                 )}
@@ -659,10 +665,11 @@ export function FileExplorer({
       </div>
 
       <div className="file-explorer__view-controls">
-        <button type="button" className="btn btn-icon btn-ghost" aria-pressed={detailed}
-          title={t('Detailed list')} aria-label={t('Detailed list')} onClick={() => setDetailed(!detailed)}>
-          <List size={14} />
-        </button>
+        <select aria-label={t('File view')} title={t('File view')} value={view}
+          onChange={(event) => setView(event.target.value === 'details' ? 'details' : 'compact')}>
+          <option value="compact">{t('Compact list')}</option>
+          <option value="details">{t('Detailed list')}</option>
+        </select>
         <select aria-label={t('Sort by')} title={t('Sort by')} value={sortKey}
           onChange={(event) => setSortKey(event.target.value as ExplorerSortKey)}>
           <option value="name">{t('File name')}</option>
@@ -781,7 +788,22 @@ export function FileExplorer({
             <p>{t('Empty directory')}</p>
           </div>
         ) : (
-          renderTree(tree)
+          detailed ? (
+            <div className="file-details">
+              <div className="file-details__header">
+                {detailColumns.map(({ key, label }) => (
+                  <button key={key} type="button" onClick={() => {
+                    setDescending(key === sortKey && !descending);
+                    setSortKey(key);
+                  }}>
+                    {t(label)}
+                    {key === sortKey && (descending ? <ArrowDown size={12} /> : <ArrowUp size={12} />)}
+                  </button>
+                ))}
+              </div>
+              {renderTree(tree)}
+            </div>
+          ) : renderTree(tree)
         )}
       </div>
     </div>
