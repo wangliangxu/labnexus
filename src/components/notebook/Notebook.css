@@ -27,6 +27,24 @@
   white-space: nowrap;
   user-select: none;
 }
+.notebook-cell__section-toggle {
+  grid-area: 1 / 1;
+  justify-self: end;
+  align-self: start;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-top: 16px;
+  border-radius: 4px;
+  color: var(--color-nb-text-secondary);
+  cursor: pointer;
+}
+.notebook-cell__section-toggle:hover,
+.notebook-cell__section-toggle[aria-expanded="false"] {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
 @media (max-width: 760px) {
   .notebook-cell {
     --notebook-cell-gutter: 52px;

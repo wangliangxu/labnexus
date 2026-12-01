@@ -1,5 +1,5 @@
 import { t } from '../../i18n';
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { EditorView } from '@codemirror/view';
 import { Loader2, AlertTriangle, FileCode } from 'lucide-react';
@@ -37,6 +37,11 @@ import {
   type NotebookTocScrollRequest,
   type NotebookTocState,
 } from './notebookToc';
+import {
+  isNotebookSectionCollapsed,
+  resolveNotebookSections,
+  setNotebookSectionCollapsed,
+} from './notebookSections';
 import './Notebook.css';
 import { applyPendingOutputs, MAX_STREAM_CHARS } from './notebookOutputs';
 import {
@@ -103,6 +108,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   tocScrollRequest,
   onTocChange,
 }) => {
+  const handledTocRequest = useRef<NotebookTocScrollRequest | null>(null);
   const [cells, setCells] = useState<Cell[]>([]);
   const [nbMetadata, setNbMetadata] = useState<Record<string, any>>({});
   const [lookup, setLookup] = useState<{ path: string; serverId?: string; metadata: NotebookMetadata } | null>(null);
@@ -322,6 +328,24 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   };
   const canRunCode = kernel.isReady;
   const activeCellType = cells[activeCellIndex]?.cell_type || 'code';
+  const { foldableCells, hidingSections } = useMemo(
+    () => resolveNotebookSections(cells),
+    [cells]
+  );
+
+  const revealCell = useCallback((index: number) => {
+    const hiddenBy = hidingSections.get(index);
+    if (!hiddenBy) return;
+    updateCellsSnapshot(current => current.map((cell, cellIndex) =>
+      hiddenBy.includes(cell.id || `cell-${cellIndex}`) ? setNotebookSectionCollapsed(cell, false) : cell
+    ));
+    setIsDirty(true);
+  }, [hidingSections, updateCellsSnapshot]);
+
+  useLayoutEffect(() => {
+    revealCell(activeCellIndex);
+  }, [activeCellIndex, revealCell]);
+
   const tocHeadings = useMemo(() => extractNotebookToc(cells), [cells]);
   const numberedHeadingsByCell = useMemo(() => {
     const byCell = new Map<number, typeof tocHeadings>();
@@ -348,18 +372,25 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   }, [activeTocHeadingId, onTocChange, tocHeadings, tocOwnerId]);
 
   useEffect(() => {
-    if (!tocScrollRequest || tocScrollRequest.tabId !== tocOwnerId) return;
+    if (!tocScrollRequest || tocScrollRequest.tabId !== tocOwnerId ||
+      handledTocRequest.current === tocScrollRequest) return;
 
     const heading = tocHeadings.find((item) => item.id === tocScrollRequest.headingId);
     if (!heading) return;
 
+    if (hidingSections.has(heading.cellIndex)) {
+      revealCell(heading.cellIndex);
+      return;
+    }
+
     const target = cellElementsRef.current.get(heading.cellId);
     if (!target) return;
 
+    handledTocRequest.current = tocScrollRequest;
     setActiveCellIndex(heading.cellIndex);
     setCursorPosition({ cellIndex: heading.cellIndex, line: heading.line });
     target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [tocOwnerId, tocScrollRequest, tocHeadings]);
+  }, [tocOwnerId, tocScrollRequest, tocHeadings, hidingSections, revealCell]);
 
   const extractCellLastError = useCallback((cell?: Cell): string | undefined => {
     if (!cell?.outputs) return undefined;
@@ -802,7 +833,8 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   const handleRunCell = async (
     index: number,
     mode: RunCellMode = 'stay',
-    waitForCompletion = false
+    waitForCompletion = false,
+    selectCell = true
   ): Promise<boolean> => {
     flushSourceCommits();
     const currentCells = cellsRef.current;
@@ -815,8 +847,10 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
       typeof cell.source === 'string' ? cell.source : cell.source.join('');
     const transition = prepareRunCellExecutionState(currentCells, index, mode);
     setCellsSnapshot(transition.cells);
-    setActiveCellIndex(transition.activeCellIndex);
-    setCursorPosition({ cellIndex: transition.activeCellIndex, line: 0 });
+    if (selectCell) {
+      setActiveCellIndex(transition.activeCellIndex);
+      setCursorPosition({ cellIndex: transition.activeCellIndex, line: 0 });
+    }
     setIsDirty(true);
     setExecutingCellIds((prev) => (prev.includes(cellId) ? prev : [...prev, cellId]));
 
@@ -876,10 +910,10 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     flushSourceCommits();
     const currentCells = cellsRef.current;
     for (let i = 0; i < currentCells.length; i++) {
-      if (currentCells[i].cell_type === 'code') {
-        setActiveCellIndex(i);
-        setCursorPosition({ cellIndex: i, line: 0 });
-        const hadError = await handleRunCell(i, 'stay', true);
+      const cell = currentCells[i];
+      if (cell.cell_type === 'code') {
+        const hidden = cellElementsRef.current.get(cell.id || `cell-${i}`)?.hidden;
+        const hadError = await handleRunCell(i, 'stay', true, !hidden);
         if (hadError) {
           break;
         }
@@ -963,8 +997,9 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   }, []);
 
   const handleCellCursorChange = useCallback((index: number, line: number) => {
-    setActiveCellIndex(index);
-    setCursorPosition({ cellIndex: index, line });
+    setCursorPosition(current => current.cellIndex === index && current.line !== line
+      ? { cellIndex: index, line }
+      : current);
   }, []);
 
   const handleCellSourceChange = useCallback(
@@ -1126,6 +1161,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
               return (
                 <div
                   key={cellId}
+                  hidden={hidingSections.has(idx)}
                   style={{ scrollMarginTop: '48px' }}
                   ref={(element) => {
                     if (element) {
@@ -1138,6 +1174,16 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
                   <CellEditor
                     cell={cell}
                     numberedHeadings={numberedHeadingsByCell.get(idx)}
+                    sectionCollapsed={foldableCells.has(idx) ? isNotebookSectionCollapsed(cell) : undefined}
+                    onToggleSection={() => {
+                      handleSelectCell(idx);
+                      updateCellsSnapshot(current => current.map((item, index) =>
+                        (item.id || `cell-${index}`) === cellId
+                          ? setNotebookSectionCollapsed(item, !isNotebookSectionCollapsed(item))
+                          : item
+                      ));
+                      setIsDirty(true);
+                    }}
                     index={idx}
                     isActive={idx === activeCellIndex}
                     isExecuting={Boolean(cell.id && executingCellIds.includes(cell.id))}

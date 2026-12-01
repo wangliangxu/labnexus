@@ -48,6 +48,17 @@ const markdown = new Marked({ gfm: true, breaks: true }, markedCjkFriendly(), {
   ],
 });
 
+export function getNotebookSectionLevel(source: string): number | undefined {
+  let level: number | undefined;
+  for (const token of markdown.lexer(source)) {
+    if (token.type === 'heading') {
+      const depth = (token as Tokens.Heading).depth;
+      level = level === undefined ? depth : Math.min(level, depth);
+    }
+  }
+  return level;
+}
+
 export function renderNotebookMarkdown(source: string, headings?: NotebookTocHeading[]): string {
   if (headings?.length) {
     const lines = source.split(/\r?\n/);

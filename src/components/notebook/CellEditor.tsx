@@ -9,6 +9,7 @@ import {
   Play,
   Trash2,
   ChevronUp,
+  ChevronRight,
   ChevronDown,
   Code2,
   FileText,
@@ -32,6 +33,8 @@ import type { NotebookTocHeading } from './notebookToc';
 interface CellEditorProps {
   cell: Cell;
   numberedHeadings?: NotebookTocHeading[];
+  sectionCollapsed?: boolean;
+  onToggleSection: () => void;
   index: number;
   isActive: boolean;
   isExecuting?: boolean;
@@ -54,6 +57,8 @@ interface CellEditorProps {
 const CellEditorComponent: React.FC<CellEditorProps> = ({
   cell,
   numberedHeadings,
+  sectionCollapsed,
+  onToggleSection,
   index,
   isActive,
   isExecuting = false,
@@ -75,7 +80,11 @@ const CellEditorComponent: React.FC<CellEditorProps> = ({
   const locale = useLocale();
   const isCode = cell.cell_type === 'code';
   const isMarkdown = cell.cell_type === 'markdown';
+  const onChangeRef = useRef(onChange);
+  const onCursorChangeRef = useRef(onCursorChange);
   const onRunRef = useRef(onRun);
+  onChangeRef.current = onChange;
+  onCursorChangeRef.current = onCursorChange;
   const onRunAndAdvanceRef = useRef(onRunAndAdvance);
   const onRunAndInsertRef = useRef(onRunAndInsert);
   onRunRef.current = onRun;
@@ -91,8 +100,10 @@ const CellEditorComponent: React.FC<CellEditorProps> = ({
   }, [cell.source]);
 
   const [draftSource, setDraftSource] = useState(externalSourceText);
+  const publishedSource = useRef(externalSourceText);
 
   useEffect(() => {
+    publishedSource.current = externalSourceText;
     setDraftSource(externalSourceText);
   }, [cell.id, externalSourceText]);
 
@@ -198,6 +209,13 @@ const CellEditorComponent: React.FC<CellEditorProps> = ({
     return renderNotebookMarkdown(draftSource, numberedHeadings);
   }, [isMarkdown, draftSource, locale, numberedHeadings]);
 
+  const publishEditorSource = useCallback((value: string) => {
+    if (value === publishedSource.current) return;
+    publishedSource.current = value;
+    setDraftSource(value);
+    onChangeRef.current(value);
+  }, []);
+
   const extensions = useMemo(() => {
     const exitEditOnRun = () => {
       setIsEditingMarkdown(false);
@@ -210,6 +228,18 @@ const CellEditorComponent: React.FC<CellEditorProps> = ({
       isCode ? python() : markdown(),
       ...(isMarkdown ? [EditorView.lineWrapping] : []),
       EditorView.contentAttributes.of({ 'aria-label': isMarkdown ? t('Markdown cell editor') : t('Code cell editor') }),
+      EditorView.domEventObservers({
+        compositionend: (_event, view) => {
+          // CodeMirror queues its final composition flush from another observer.
+          queueMicrotask(() => {
+            queueMicrotask(() => {
+              if (view.dom.isConnected && !view.compositionStarted) {
+                publishEditorSource(view.state.doc.toString());
+              }
+            });
+          });
+        },
+      }),
       Prec.highest(keymap.of([
         {
           key: runCurrentCellShortcut,
@@ -265,7 +295,7 @@ const CellEditorComponent: React.FC<CellEditorProps> = ({
         },
       ])),
     ];
-  }, [isCode, isMarkdown, canRun, runCurrentCellShortcut, locale]);
+  }, [isCode, isMarkdown, canRun, runCurrentCellShortcut, locale, publishEditorSource]);
 
   const basicSetup = useMemo(
     () => ({
@@ -280,16 +310,15 @@ const CellEditorComponent: React.FC<CellEditorProps> = ({
   );
 
   const handleEditorChange = useCallback(
-    (value: string) => {
-      setDraftSource(value);
-      onChange(value);
+    (value: string, update: ViewUpdate) => {
+      // Keep IME preedit text inside CodeMirror until the candidate is committed.
+      if (!update.view.compositionStarted) publishEditorSource(value);
     },
-    [onChange]
+    [publishEditorSource]
   );
 
   const handleEditorUpdate = useCallback(
     (update: ViewUpdate) => {
-      if (!onCursorChange) return;
       if (!update.selectionSet && !update.docChanged && !update.focusChanged) return;
       // A pointer press in another cell selects that cell before CodeMirror
       // reports this editor's blur. Do not let the stale blur notification
@@ -298,9 +327,9 @@ const CellEditorComponent: React.FC<CellEditorProps> = ({
 
       const head = update.state.selection.main.head;
       const line = update.state.doc.lineAt(head).number - 1;
-      onCursorChange(line);
+      onCursorChangeRef.current?.(line);
     },
-    [onCursorChange]
+    []
   );
 
   /* ── Should we show the editor or the rendered markdown? ─────── */
@@ -319,6 +348,20 @@ const CellEditorComponent: React.FC<CellEditorProps> = ({
         <div className="notebook-cell__prompt" title={t('Cell {index} execution count', { index: index + 1 })} aria-label={isExecuting ? t('Cell executing') : t('Execution count {count}', { count: cell.execution_count ?? t('not run') })}>
           [{isExecuting ? '*' : cell.execution_count ?? ' '}]:
         </div>
+      )}
+
+      {showMarkdownRendered && sectionCollapsed !== undefined && (
+        <button
+          type="button"
+          className="notebook-cell__section-toggle"
+          aria-label={sectionCollapsed ? t('Expand notebook section') : t('Collapse notebook section')}
+          title={sectionCollapsed ? t('Expand notebook section') : t('Collapse notebook section')}
+          aria-expanded={!sectionCollapsed}
+          onClick={onToggleSection}
+          onDoubleClick={(event) => event.stopPropagation()}
+        >
+          {sectionCollapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
+        </button>
       )}
 
       {/* Cell Body */}
@@ -372,7 +415,16 @@ const CellEditorComponent: React.FC<CellEditorProps> = ({
             />
           ) : (
             /* Editor */
-            <div className="notebook-cell__editor min-w-0">
+            <div
+              className="notebook-cell__editor min-w-0"
+              onFocus={onSelect}
+              onKeyDownCapture={(event) => {
+                // WebKit can mark candidate confirmation with 229 after compositionend.
+                if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                  event.stopPropagation();
+                }
+              }}
+            >
               <CodeMirror
                 value={draftSource}
                 extensions={extensions}
@@ -405,6 +457,7 @@ export const CellEditor = React.memo(
   (prev, next) =>
     prev.cell === next.cell &&
     prev.numberedHeadings === next.numberedHeadings &&
+    prev.sectionCollapsed === next.sectionCollapsed &&
     prev.index === next.index &&
     prev.isActive === next.isActive &&
     prev.isExecuting === next.isExecuting &&

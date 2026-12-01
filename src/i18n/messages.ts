@@ -158,6 +158,8 @@ export const zhCN = {
   'Notebook headings': 'Notebook 标题',
   'Expand': '展开',
   'Collapse': '折叠',
+  'Expand notebook section': '展开 Notebook 章节',
+  'Collapse notebook section': '折叠 Notebook 章节',
   'Markdown cell editor': 'Markdown 单元格编辑器',
   'Code cell editor': '代码单元格编辑器',
   'Cell {index}, {type}': '第 {index} 个单元格，{type}',
