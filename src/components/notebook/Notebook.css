@@ -2,6 +2,34 @@
 
 /* Notebook colors and CodeMirror share the global light/dark palette. */
 
+.notebook-cell-row { position: relative; }
+.notebook-cell-grip {
+  position: absolute;
+  z-index: 2;
+  top: 5px;
+  left: 6px;
+  width: 18px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  color: var(--color-nb-text-secondary);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.notebook-cell-grip:active { cursor: grabbing; }
+.notebook-cell-row[data-drop-edge]::after {
+  content: '';
+  position: absolute;
+  z-index: 4;
+  inset-inline: 0;
+  height: 2px;
+  background: var(--color-nb-cell-active-left);
+  pointer-events: none;
+}
+.notebook-cell-row[data-drop-edge="top"]::after { top: -2px; }
+.notebook-cell-row[data-drop-edge="bottom"]::after { bottom: -2px; }
+
 /* Cell actions overlay the top-right corner without reserving layout space. */
 .notebook-cell {
   --notebook-cell-marker: transparent;

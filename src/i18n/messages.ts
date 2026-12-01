@@ -174,6 +174,7 @@ export const zhCN = {
   'Add code cell below': '在下方添加代码单元格',
   'Add Markdown cell below': '在下方添加 Markdown 单元格',
   'Move Cell Up': '上移单元格',
+  'Drag to move cell': '拖动以移动单元格',
   'Move cell up': '上移单元格',
   'Move Cell Down': '下移单元格',
   'Move cell down': '下移单元格',

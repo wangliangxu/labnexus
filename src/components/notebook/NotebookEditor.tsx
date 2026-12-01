@@ -2,7 +2,7 @@ import { t } from '../../i18n';
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { EditorView } from '@codemirror/view';
-import { Loader2, AlertTriangle, FileCode } from 'lucide-react';
+import { Loader2, AlertTriangle, FileCode, GripVertical } from 'lucide-react';
 import type { Cell, CellType, CellOutput, KernelSpec, NotebookMetadata } from '../../types/jupyter';
 import type { AgentChatContext } from '../../types/agent';
 import {
@@ -137,6 +137,8 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     line: 0,
   });
   const cellsRef = useRef<Cell[]>([]);
+  const dragRef = useRef<{ cellId: string; pointerId: number; startY: number } | null>(null);
+  const [dropHint, setDropHint] = useState<{ id: string; after: boolean } | null>(null);
   const cellElementsRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const sourceCommitTimersRef = useRef<Map<string, number>>(new Map());
   const pendingExecutionResolversRef = useRef<Map<string, Array<(hadError: boolean) => void>>>(
@@ -973,20 +975,38 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     setIsDirty(true);
   };
 
-  const handleMoveCell = (index: number, direction: 'up' | 'down') => {
-    const targetIdx = direction === 'up' ? index - 1 : index + 1;
+  const handleMoveCell = (index: number, targetIdx: number) => {
     const currentCells = cellsRef.current;
-    if (targetIdx < 0 || targetIdx >= currentCells.length) return;
+    if (index < 0 || targetIdx < 0 || targetIdx >= currentCells.length || index === targetIdx) return;
 
     const newCells = [...currentCells];
-    const temp = newCells[index];
-    newCells[index] = newCells[targetIdx];
-    newCells[targetIdx] = temp;
+    const [moved] = newCells.splice(index, 1);
+    newCells.splice(targetIdx, 0, moved);
 
     setCellsSnapshot(newCells);
     setActiveCellIndex(targetIdx);
     setCursorPosition({ cellIndex: targetIdx, line: 0 });
     setIsDirty(true);
+  };
+
+  const getDropTarget = (event: React.PointerEvent<HTMLSpanElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId || Math.abs(event.clientY - drag.startY) < 4) return null;
+    const scroller = event.currentTarget.closest('.notebook-scroll');
+    if (!scroller) return null;
+    const bounds = scroller.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right ||
+        event.clientY < bounds.top || event.clientY > bounds.bottom) return null;
+
+    let lastVisible: string | undefined;
+    for (const cell of cellsRef.current) {
+      const element = cell.id && cellElementsRef.current.get(cell.id);
+      if (!cell.id || !element || element.hidden) continue;
+      const rect = element.getBoundingClientRect();
+      if (event.clientY < rect.top + rect.height / 2) return { id: cell.id, after: false };
+      lastVisible = cell.id;
+    }
+    return lastVisible ? { id: lastVisible, after: true } : null;
   };
 
   const handleSelectCell = useCallback((index: number) => {
@@ -1161,6 +1181,8 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
               return (
                 <div
                   key={cellId}
+                  className="notebook-cell-row"
+                  data-drop-edge={dropHint?.id === cellId ? (dropHint.after ? 'bottom' : 'top') : undefined}
                   hidden={hidingSections.has(idx)}
                   style={{ scrollMarginTop: '48px' }}
                   ref={(element) => {
@@ -1171,6 +1193,40 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
                     }
                   }}
                 >
+                  {cells.length > 1 && <span
+                    className="notebook-cell-grip"
+                    title={t('Drag to move cell')}
+                    onPointerDown={(event) => {
+                      if (!event.isPrimary || event.button !== 0) return;
+                      event.preventDefault();
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                      dragRef.current = { cellId, pointerId: event.pointerId, startY: event.clientY };
+                      handleSelectCell(idx);
+                    }}
+                    onPointerMove={(event) => {
+                      if (dragRef.current?.pointerId !== event.pointerId) return;
+                      const scroller = event.currentTarget.closest('.notebook-scroll');
+                      if (scroller) {
+                        const bounds = scroller.getBoundingClientRect();
+                        if (event.clientY < bounds.top + 28) scroller.scrollTop -= 18;
+                        if (event.clientY > bounds.bottom - 28) scroller.scrollTop += 18;
+                      }
+                      setDropHint(getDropTarget(event));
+                    }}
+                    onPointerUp={(event) => {
+                      const drag = dragRef.current;
+                      if (!drag || drag.pointerId !== event.pointerId) return;
+                      const target = getDropTarget(event);
+                      dragRef.current = null;
+                      setDropHint(null);
+                      if (!target) return;
+                      const current = cellsRef.current;
+                      const from = current.findIndex(item => item.id === drag.cellId);
+                      const boundary = current.findIndex(item => item.id === target.id) + Number(target.after);
+                      handleMoveCell(from, boundary - Number(from < boundary));
+                    }}
+                    onLostPointerCapture={() => { dragRef.current = null; setDropHint(null); }}
+                  ><GripVertical size={14} aria-hidden="true" /></span>}
                   <CellEditor
                     cell={cell}
                     numberedHeadings={numberedHeadingsByCell.get(idx)}
@@ -1204,8 +1260,8 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
                       void handleRunCell(idx, 'insert');
                     }}
                     onDelete={() => handleDeleteCell(idx)}
-                    onMoveUp={() => handleMoveCell(idx, 'up')}
-                    onMoveDown={() => handleMoveCell(idx, 'down')}
+                    onMoveUp={() => handleMoveCell(idx, idx - 1)}
+                    onMoveDown={() => handleMoveCell(idx, idx + 1)}
                     onCursorChange={(line) => handleCellCursorChange(idx, line)}
                     canMoveUp={idx > 0}
                     canMoveDown={idx < cells.length - 1}
