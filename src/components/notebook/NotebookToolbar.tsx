@@ -1,4 +1,4 @@
-import { t } from '../../i18n';
+import { getLocale, t } from '../../i18n';
 import React from 'react';
 import {
   Save,
@@ -12,6 +12,12 @@ import {
   AlertCircle,
   WifiOff,
   Eraser,
+  Code2,
+  FileText,
+  Cpu,
+  FastForward,
+  Scan,
+  AlignLeft,
 } from 'lucide-react';
 import type { CellType, KernelSpec, KernelStatus } from '../../types/jupyter';
 import { MAX_NOTEBOOK_ZOOM, MIN_NOTEBOOK_ZOOM, type NotebookZoomAction } from './notebookZoom';
@@ -114,42 +120,61 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
   onConnect,
   onActiveCellTypeChange,
 }) => {
+  const toolbarRef = React.useRef<HTMLDivElement>(null);
+  const locale = getLocale();
+  React.useLayoutEffect(() => {
+    const toolbar = toolbarRef.current;
+    if (!toolbar) return;
+    const fit = () => {
+      // Measure the full row, including translated labels and the current kernel.
+      toolbar.removeAttribute('data-compact');
+      toolbar.toggleAttribute('data-compact', toolbar.scrollWidth > toolbar.clientWidth);
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(toolbar);
+    return () => observer.disconnect();
+  }, [locale, notebookName, kernelName, kernelSpecs, defaultKernelName, status,
+    isConnecting, isDirty, zoom, Boolean(onClearOutputs)]);
+
+  const CellTypeIcon = activeCellType === 'code' ? Code2 : activeCellType === 'markdown' ? FileText : AlignLeft;
   const getStatusBadge = () => {
     switch (status) {
       case 'idle':
         return (
-          <span style={{ ...badgeStyle, color: 'var(--color-nb-status-idle)' }}>
+          <span role="img" aria-label={t('Idle')} title={t('Idle')} style={{ ...badgeStyle, color: 'var(--color-nb-status-idle)' }}>
             <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'currentColor' }} />
-            {t('Idle')}
+            <span className="nb-toolbar-label">{t('Idle')}</span>
           </span>
         );
       case 'busy':
         return (
-          <span style={{ ...badgeStyle, color: 'var(--color-nb-status-busy)' }}>
+          <span role="img" aria-label={t('Busy')} title={t('Busy')} style={{ ...badgeStyle, color: 'var(--color-nb-status-busy)' }}>
             <Loader2 size={13} className="animate-spin" />
-            {t('Busy')}
+            <span className="nb-toolbar-label">{t('Busy')}</span>
           </span>
         );
       case 'starting':
       case 'restarting':
         return (
-          <span style={{ ...badgeStyle, color: 'var(--color-nb-status-busy)' }}>
+          <span role="img" aria-label={status === 'starting' ? t('Starting...') : t('Restarting...')} title={status === 'starting' ? t('Starting...') : t('Restarting...')} style={{ ...badgeStyle, color: 'var(--color-nb-status-busy)' }}>
             <Loader2 size={13} className="animate-spin" />
-            {status === 'starting' ? t('Starting...') : t('Restarting...')}
+            <span className="nb-toolbar-label">{status === 'starting' ? t('Starting...') : t('Restarting...')}</span>
           </span>
         );
       case 'dead':
       case 'error':
         return (
-          <span style={{ ...badgeStyle, color: 'var(--color-nb-status-error)' }}>
+          <span role="img" aria-label={status === 'dead' ? t('Dead') : t('Error')} title={status === 'dead' ? t('Dead') : t('Error')} style={{ ...badgeStyle, color: 'var(--color-nb-status-error)' }}>
             <AlertCircle size={13} />
-            {status === 'dead' ? t('Dead') : t('Error')}
+            <span className="nb-toolbar-label">{status === 'dead' ? t('Dead') : t('Error')}</span>
           </span>
         );
       case 'disconnected':
       default:
         return (
           <button
+            title={isConnecting ? t('Connecting...') : t('Disconnected (Connect)')}
             onClick={onConnect}
             disabled={isConnecting}
             style={{ ...badgeStyle, color: 'var(--color-nb-status-disconnected)', cursor: 'pointer' }}
@@ -159,7 +184,7 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
             ) : (
               <WifiOff size={13} />
             )}
-            <span>{isConnecting ? t('Connecting...') : t('Disconnected (Connect)')}</span>
+            <span className="nb-toolbar-label">{isConnecting ? t('Connecting...') : t('Disconnected (Connect)')}</span>
           </button>
         );
     }
@@ -167,7 +192,8 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
 
   return (
     <div
-      className="sticky top-0 z-20 flex-wrap"
+      ref={toolbarRef}
+      className="nb-toolbar sticky top-0 z-20"
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -203,17 +229,20 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
 
         <button onClick={onAddCode} title={t('Add Code Cell Below')} style={tbBtnStyle}>
           <Plus size={15} />
-          <span>{t('Code')}</span>
+          <Code2 size={14} className="nb-toolbar-icon" />
+          <span className="nb-toolbar-label">{t('Code')}</span>
         </button>
 
         <button onClick={onAddMarkdown} title={t('Add Markdown Cell Below')} style={tbBtnStyle}>
           <Plus size={15} />
-          <span>{t('Markdown')}</span>
+          <FileText size={14} className="nb-toolbar-icon" />
+          <span className="nb-toolbar-label">{t('Markdown')}</span>
         </button>
       </div>
 
       {/* Cell type selector */}
-      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', minWidth: 0 }}>
+      <div className="nb-toolbar-select">
+        <CellTypeIcon size={15} className="nb-toolbar-icon" />
         <select
           style={{
             height: '26px',
@@ -248,7 +277,7 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
           style={{ ...tbBtnPrimaryStyle, opacity: !canRun ? 0.45 : 1 }}
         >
           <Play size={15} fill="currentColor" />
-          <span>{t('Run')}</span>
+          <span className="nb-toolbar-label">{t('Run')}</span>
         </button>
 
         <button
@@ -274,8 +303,8 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
           title={t('Run All Cells')}
           style={{ ...tbBtnStyle, opacity: !canRun ? 0.45 : 1 }}
         >
-          <Play size={15} fill="currentColor" />
-          <span>{t('Run All')}</span>
+          <FastForward size={15} fill="currentColor" />
+          <span className="nb-toolbar-label">{t('Run All')}</span>
         </button>
 
         {onClearOutputs && (
@@ -285,7 +314,7 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
             style={tbBtnStyle}
           >
             <Eraser size={14} />
-            <span>{t('Clear Outputs')}</span>
+            <span className="nb-toolbar-label">{t('Clear Outputs')}</span>
           </button>
         )}
       </div>
@@ -307,7 +336,8 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
           onClick={() => onZoom('reset')}
           className="nb-zoom-controls__level"
         >
-          {Math.round(zoom)}%
+          <Scan size={14} className="nb-toolbar-icon" />
+          <span className="nb-toolbar-label">{Math.round(zoom)}%</span>
         </button>
         <button
           type="button"
@@ -321,7 +351,7 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
       </div>
 
       {/* Spacer */}
-      <div style={{ flex: '1 1 auto', minWidth: '16px' }} />
+      <div className="nb-toolbar-spacer" />
 
       {/* Notebook identity */}
       <div
@@ -334,6 +364,7 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
           color: 'var(--color-nb-text-secondary)',
           fontSize: '12px',
         }}
+        className="nb-toolbar-label"
         title={notebookName}
       >
         <span className="truncate">{notebookName}</span>
@@ -348,39 +379,42 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
         )}
       </div>
 
-      <select
-        value={kernelName ? 'kernel:' + kernelName : ''}
-        disabled={!canSelectKernel}
-        aria-label={t('Session kernel')}
-        title={t('Session kernel')}
-        onChange={event => {
-          const value = event.target.value;
-          if (value === 'specify') onSpecifyKernel();
-          else if (value === 'save') onSaveKernel();
-          else onSelectKernel(value.slice('kernel:'.length));
-        }}
-        style={{
-          ...badgeStyle,
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          fontFamily: 'var(--font-mono)',
-          color: 'var(--color-nb-text-secondary)',
-        }}
-      >
-        <option value="" disabled>{t('Choose a kernel')}</option>
-        {defaultKernelName && (
-          <option value={'kernel:' + defaultKernelName} disabled={!kernelSpecs.some(spec => spec.name === defaultKernelName)}>
-            {t('Default kernel: {name}', { name: defaultKernelName })}
-          </option>
-        )}
-        {kernelSpecs.filter(spec => spec.name !== defaultKernelName).map(spec => (
-          <option key={spec.name} value={'kernel:' + spec.name}>
-            {spec.display_name === spec.name ? spec.name : `${spec.display_name} (${spec.name})`}
-          </option>
-        ))}
-        <option value="specify">{t('Specify a temporary kernel…')}</option>
-        <option value="save" disabled={!kernelName || isSaving}>{t('Save current kernel to Notebook')}</option>
-      </select>
+      <div className="nb-toolbar-select">
+        <Cpu size={15} className="nb-toolbar-icon" />
+        <select
+          value={kernelName ? 'kernel:' + kernelName : ''}
+          disabled={!canSelectKernel}
+          aria-label={t('Session kernel')}
+          title={t('Session kernel')}
+          onChange={event => {
+            const value = event.target.value;
+            if (value === 'specify') onSpecifyKernel();
+            else if (value === 'save') onSaveKernel();
+            else onSelectKernel(value.slice('kernel:'.length));
+          }}
+          style={{
+            ...badgeStyle,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            fontFamily: 'var(--font-mono)',
+            color: 'var(--color-nb-text-secondary)',
+          }}
+        >
+          <option value="" disabled>{t('Choose a kernel')}</option>
+          {defaultKernelName && (
+            <option value={'kernel:' + defaultKernelName} disabled={!kernelSpecs.some(spec => spec.name === defaultKernelName)}>
+              {t('Default kernel: {name}', { name: defaultKernelName })}
+            </option>
+          )}
+          {kernelSpecs.filter(spec => spec.name !== defaultKernelName).map(spec => (
+            <option key={spec.name} value={'kernel:' + spec.name}>
+              {spec.display_name === spec.name ? spec.name : `${spec.display_name} (${spec.name})`}
+            </option>
+          ))}
+          <option value="specify">{t('Specify a temporary kernel…')}</option>
+          <option value="save" disabled={!kernelName || isSaving}>{t('Save current kernel to Notebook')}</option>
+        </select>
+      </div>
 
       {/* Status badge */}
       {getStatusBadge()}

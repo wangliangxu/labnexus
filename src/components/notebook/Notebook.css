@@ -591,3 +591,39 @@ button.nb-toc-tree__twisty:hover {
   opacity: 0.45;
   cursor: default;
 }
+
+.nb-toolbar {
+  flex: none;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+
+.nb-toolbar > * { flex-shrink: 0; }
+.nb-toolbar-spacer { flex: 1 0 16px; }
+.nb-toolbar-select { display: inline-flex; align-items: center; position: relative; }
+.nb-toolbar .nb-toolbar-icon { display: none; }
+
+.nb-toolbar[data-compact] { gap: 3px !important; }
+.nb-toolbar[data-compact] .nb-toolbar-label { display: none !important; }
+.nb-toolbar[data-compact] .nb-toolbar-icon { display: inline-block; }
+.nb-toolbar[data-compact] .nb-toolbar-spacer { flex-basis: 0; }
+.nb-toolbar[data-compact] button { padding-inline: 4px !important; }
+.nb-toolbar[data-compact] .nb-zoom-controls__level { min-width: 0; }
+
+.nb-toolbar[data-compact] .nb-toolbar-select {
+  width: 26px;
+  height: 26px;
+  justify-content: center;
+  border: 1px solid var(--color-nb-cell-border);
+  border-radius: 4px;
+}
+
+.nb-toolbar[data-compact] .nb-toolbar-select select {
+  position: absolute;
+  inset: 0;
+  min-width: 0 !important;
+  width: 100%;
+  opacity: 0;
+}
+
+.nb-toolbar-select:focus-within { outline: 2px solid var(--color-nb-text-secondary); }
