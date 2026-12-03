@@ -773,10 +773,7 @@ pub async fn models(profile_id: &str) -> Result<Vec<Model>, String> {
             response.status().as_u16()
         ));
     }
-    let value: Value = response
-        .json()
-        .await
-        .map_err(model_catalog_error)?;
+    let value: Value = response.json().await.map_err(model_catalog_error)?;
     Ok(value["models"]
         .as_array()
         .ok_or("ChatGPT account did not return a model catalog")?
