@@ -4,11 +4,30 @@
 //! SOCKS5 proxies (e.g., SSH -D tunnels) and HTTP proxies.
 
 use reqwest::{Client, Proxy};
+use std::sync::Arc;
+use tokio::sync::Mutex;
 use url::Url;
 
 use crate::error::AppError;
 use crate::jupyter::ssh::SshTunnel;
 use crate::jupyter::types::*;
+
+fn contents_api_path(path: &str) -> String {
+    let path = path.trim_matches('/');
+    if path.is_empty() {
+        return "/api/contents".into();
+    }
+    let encoded_path = path
+        .split('/')
+        .map(|segment| {
+            url::form_urlencoded::byte_serialize(segment.as_bytes())
+                .collect::<String>()
+                .replace('+', "%20")
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    format!("/api/contents/{encoded_path}")
+}
 
 /// A client for communicating with a single remote Jupyter server.
 #[derive(Debug, Clone)]
@@ -21,6 +40,8 @@ pub struct JupyterClient {
     token: Option<String>,
     /// Server ID (for multi-server management).
     server_id: String,
+    /// Serialize Save As operations across clones of this server connection.
+    notebook_copy_lock: Arc<Mutex<()>>,
 }
 
 /// Build a reqwest::Client configured with optional proxy support.
@@ -94,6 +115,7 @@ impl JupyterClient {
             base_url,
             token: config.token.clone(),
             server_id: config.id.clone(),
+            notebook_copy_lock: Arc::new(Mutex::new(())),
         })
     }
 
@@ -195,18 +217,14 @@ impl JupyterClient {
 
     /// List contents of a directory.
     pub async fn list_contents(&self, path: &str) -> Result<ContentItem, AppError> {
-        let api_path = if path.is_empty() || path == "/" {
-            "/api/contents".to_string()
-        } else {
-            format!("/api/contents/{}", path.trim_start_matches('/'))
-        };
+        let api_path = contents_api_path(path);
         let response = self.get(&api_path)?.send().await?;
         self.parse_response(response).await
     }
 
     /// Get a specific file or notebook.
     pub async fn get_content(&self, path: &str) -> Result<ContentItem, AppError> {
-        let api_path = format!("/api/contents/{}", path.trim_start_matches('/'));
+        let api_path = contents_api_path(path);
         let response = self.get(&api_path)?.send().await?;
         self.parse_response(response).await
     }
@@ -217,7 +235,7 @@ impl JupyterClient {
         path: &str,
         content: &serde_json::Value,
     ) -> Result<ContentItem, AppError> {
-        let api_path = format!("/api/contents/{}", path.trim_start_matches('/'));
+        let api_path = contents_api_path(path);
         let payload = if content.get("type").is_some() && content.get("content").is_some() {
             content.clone()
         } else if content.get("nbformat").is_some()
@@ -242,6 +260,57 @@ impl JupyterClient {
         self.parse_response(response).await
     }
 
+    /// Save the snapshot to a staging file, then let Jupyter reject conflicting renames.
+    pub async fn save_notebook_as(
+        &self,
+        path: &str,
+        content: &serde_json::Value,
+    ) -> Result<ContentItem, AppError> {
+        let path = path.trim_start_matches('/');
+        if !path.ends_with(".ipynb")
+            || path.split('/').any(|part| {
+                part.is_empty()
+                    || part == "."
+                    || part == ".."
+                    || part.contains('\\')
+                    || part.chars().any(char::is_control)
+            })
+        {
+            return Err(AppError::Other("Invalid Notebook path".into()));
+        }
+
+        let _copy_guard = self.notebook_copy_lock.lock().await;
+        let target = format!("{}?content=0", contents_api_path(path));
+        let response = self.get(&target)?.send().await?;
+        let status = response.status();
+        if status.is_success() {
+            return Err(AppError::JupyterApi {
+                status: 409,
+                message: "A file or folder already exists at the destination.".into(),
+            });
+        }
+        if status != reqwest::StatusCode::NOT_FOUND {
+            return self.parse_response(response).await;
+        }
+
+        let directory = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let staging_name = format!("labnexus-save-as-{}.ipynb", uuid::Uuid::new_v4());
+        let staging_path = if directory.is_empty() {
+            staging_name
+        } else {
+            format!("{directory}/{staging_name}")
+        };
+        let result = async {
+            self.save_content(&staging_path, content).await?;
+            self.rename_content(&staging_path, path).await
+        }
+        .await;
+        if result.is_err() {
+            let _ = self.delete_content(&staging_path).await;
+        }
+        result
+    }
+
     /// Create a new file, notebook, or directory.
     /// If `path` specifies a concrete target name (not empty and not ending with `/`),
     /// uses `PUT /api/contents/{path}` so the user-chosen name is preserved.
@@ -253,19 +322,13 @@ impl JupyterClient {
     ) -> Result<ContentItem, AppError> {
         let trimmed = path.trim();
         if trimmed.is_empty() || trimmed == "/" || trimmed.ends_with('/') {
-            let dir_trimmed = trimmed.trim_matches('/');
-            let api_path = if dir_trimmed.is_empty() {
-                "/api/contents".to_string()
-            } else {
-                format!("/api/contents/{}", dir_trimmed)
-            };
+            let api_path = contents_api_path(trimmed);
             let body = serde_json::json!({ "type": content_type });
             let response = self.post(&api_path)?.json(&body).send().await?;
             return self.parse_response(response).await;
         }
 
-        let target_path = trimmed.trim_start_matches('/');
-        let api_path = format!("/api/contents/{}", target_path);
+        let api_path = contents_api_path(trimmed);
         let body = match content_type {
             "notebook" => serde_json::json!({
                 "type": "notebook",
@@ -296,7 +359,7 @@ impl JupyterClient {
         path: &str,
         new_path: &str,
     ) -> Result<ContentItem, AppError> {
-        let api_path = format!("/api/contents/{}", path.trim_start_matches('/'));
+        let api_path = contents_api_path(path);
         let body = serde_json::json!({
             "path": new_path.trim_start_matches('/'),
         });
@@ -306,7 +369,7 @@ impl JupyterClient {
 
     /// Delete a file or directory.
     pub async fn delete_content(&self, path: &str) -> Result<(), AppError> {
-        let api_path = format!("/api/contents/{}", path.trim_start_matches('/'));
+        let api_path = contents_api_path(path);
         let response = self.delete(&api_path)?.send().await?;
         let status = response.status();
         if !status.is_success() {

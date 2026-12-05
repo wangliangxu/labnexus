@@ -2,6 +2,7 @@ import { getLocale, t } from '../../i18n';
 import React from 'react';
 import {
   Save,
+  Copy,
   Plus,
   Minus,
   Play,
@@ -40,6 +41,7 @@ interface NotebookToolbarProps {
   zoom: number;
   onZoom: (action: NotebookZoomAction) => void;
   onSave: () => void;
+  onSaveAs: () => void;
   onAddCode: () => void;
   onAddMarkdown: () => void;
   onRunSelected: () => void;
@@ -110,6 +112,7 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
   zoom,
   onZoom,
   onSave,
+  onSaveAs,
   onAddCode,
   onAddMarkdown,
   onRunSelected,
@@ -220,6 +223,18 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
           ) : (
             <Save size={15} />
           )}
+        </button>
+
+        <button
+          type="button"
+          onClick={onSaveAs}
+          disabled={isSaving}
+          aria-label={t('Save Notebook As…')}
+          title={t('Save Notebook As… (Ctrl+Shift+S / Cmd+Shift+S)')}
+          style={{ ...tbBtnStyle, opacity: isSaving ? 0.45 : 1 }}
+        >
+          <Copy size={15} />
+          <span className="nb-toolbar-label">{t('Save As…')}</span>
         </button>
 
         <span style={{

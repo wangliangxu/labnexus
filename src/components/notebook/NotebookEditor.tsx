@@ -3,13 +3,14 @@ import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useR
 import { listen } from '@tauri-apps/api/event';
 import { EditorView } from '@codemirror/view';
 import { Loader2, AlertTriangle, FileCode, GripVertical } from 'lucide-react';
-import type { Cell, CellType, CellOutput, KernelSpec, NotebookMetadata } from '../../types/jupyter';
+import type { Cell, CellType, CellOutput, ContentItem, KernelSpec, NotebookMetadata } from '../../types/jupyter';
 import type { AgentChatContext } from '../../types/agent';
 import {
   agentCompleteNotebookAction,
   jupyterGetContent,
   jupyterListKernelSpecs,
   jupyterSaveContent,
+  jupyterSaveNotebookAs,
 } from '../../services/tauriIpc';
 import { resolveNotebookKernel } from './resolveNotebookKernel';
 import { useKernel } from '../../hooks/useKernel';
@@ -73,6 +74,7 @@ interface NotebookEditorProps {
   isActiveTab?: boolean;
   onClose?: () => void;
   onDirtyChange?: (isDirty: boolean) => void;
+  onSavedAs: (notebook: ContentItem, serverId?: string) => void;
   onContextChange?: (ctx: AgentChatContext) => void;
   showHeadingNumbers?: boolean;
   tocOwnerId?: string;
@@ -102,6 +104,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   serverId,
   isActiveTab = true,
   onDirtyChange,
+  onSavedAs,
   onContextChange,
   showHeadingNumbers = false,
   tocOwnerId,
@@ -120,6 +123,10 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   const [kernelSaveMessage, setKernelSaveMessage] = useState('');
   const kernelListId = React.useId();
   const savingRef = useRef(false);
+  const saveAsDialogRef = useRef<HTMLDialogElement>(null);
+  const saveAsTitleId = React.useId();
+  const [saveAsPath, setSaveAsPath] = useState('');
+  const [saveAsError, setSaveAsError] = useState('');
   const [lookupError, setLookupError] = useState('');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -456,6 +463,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
             outputs: c.outputs || [],
             execution_count: c.execution_count ?? null,
             metadata: c.metadata || {},
+            attachments: c.attachments,
           }));
           setCellsSnapshot(loadedCells);
           setActiveCellIndex(0);
@@ -490,25 +498,26 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   }, [path, serverId, setCellsSnapshot]);
 
   // Save Notebook
-  const saveNotebook = useCallback(async (kernelToSave?: KernelSpec) => {
+  const saveNotebook = useCallback(async (kernelToSave?: KernelSpec, copyPath?: string) => {
     if (savingRef.current) {
       throw new Error('Notebook save is already in progress');
     }
-    if (!isDirty && !kernelToSave) return;
+    if (!isDirty && !kernelToSave && !copyPath) return;
     savingRef.current = true;
-    flushPendingOutputs();
-    flushSourceCommits();
     setIsSaving(true);
     try {
+      flushPendingOutputs();
+      flushSourceCommits();
       const latestCells = cellsRef.current;
       const nbData = {
         cells: latestCells.map((c) => ({
           id: c.id,
           cell_type: c.cell_type,
-          execution_count: c.cell_type === 'code' ? c.execution_count ?? null : null,
           metadata: c.metadata || {},
-          outputs: c.cell_type === 'code' ? c.outputs || [] : [],
           source: c.source,
+          ...(c.cell_type === 'code'
+            ? { execution_count: c.execution_count ?? null, outputs: c.outputs || [] }
+            : { attachments: c.attachments }),
         })),
         metadata: kernelToSave
           ? { ...nbMetadata, kernelspec: kernelToSave, labnexus_kernel_choice: kernelToSave.name }
@@ -516,9 +525,11 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
         nbformat: 4,
         nbformat_minor: 5,
       };
+      if (copyPath) return await jupyterSaveNotebookAs(copyPath, nbData, serverId);
       await jupyterSaveContent(path, nbData, serverId);
       if (kernelToSave) setNbMetadata(nbData.metadata);
-      setIsDirty(cellsRef.current !== latestCells || sourceCommitTimersRef.current.size > 0);
+      setIsDirty(cellsRef.current !== latestCells || pendingOutputsRef.current.size > 0 ||
+        sourceCommitTimersRef.current.size > 0);
     } catch (e: unknown) {
       console.error('Failed to save notebook:', e);
       throw e;
@@ -529,6 +540,48 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   }, [flushPendingOutputs, flushSourceCommits, nbMetadata, path, serverId, isDirty]);
 
   const handleSave = useCallback(() => saveNotebook(), [saveNotebook]);
+
+  const openSaveAs = useCallback(() => {
+    const dialog = saveAsDialogRef.current;
+    if (!dialog || dialog.open || savingRef.current) return;
+    setSaveAsPath(path.replace(/\.ipynb$/i, '') + '-copy.ipynb');
+    setSaveAsError('');
+    dialog.showModal();
+  }, [path]);
+
+  const handleSaveAs = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (savingRef.current) return;
+
+    const target = saveAsPath.trim().replace(/^\/+/, '');
+    if (!target || /[\\\x00-\x1f\x7f]/.test(target) ||
+        target.split('/').some((part) => !part.trim() || part === '.' || part === '..')) {
+      setSaveAsError(t('Enter a valid Notebook path.'));
+      return;
+    }
+    const copyPath = target.replace(/\.ipynb$/i, '') + '.ipynb';
+    if (copyPath === path.replace(/^\/+/, '')) {
+      setSaveAsError(t('Choose a different path from the original Notebook.'));
+      return;
+    }
+
+    setSaveAsError('');
+    let saved: ContentItem | undefined;
+    try {
+      saved = await saveNotebook(undefined, copyPath);
+    } catch (error) {
+      const message = typeof error === 'object' && error !== null && 'message' in error
+        ? String(error.message)
+        : String(error);
+      setSaveAsError(message.startsWith('Jupyter API error: 409')
+        ? t('A file or folder already exists at this path.')
+        : t('Could not save the Notebook copy. {error}', { error: message }));
+      return;
+    }
+    if (!saved) return;
+    saveAsDialogRef.current?.close();
+    onSavedAs(saved, serverId);
+  };
 
   const saveKernel = async (spec: KernelSpec) => {
     try {
@@ -776,18 +829,20 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     };
   }, [activeCellIndex, flushSourceCommits, handleSave, path, serverId, setCellsSnapshot, updateCellsSnapshot]);
 
-  // Ctrl+S / Cmd+S shortcut (active tab only)
+  // Notebook save shortcuts apply only to the active tab.
   useEffect(() => {
     if (!isActiveTab) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 's') {
-        e.preventDefault();
-        void handleSave();
-      }
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== 's') return;
+      e.preventDefault();
+      if (e.repeat || saveAsDialogRef.current?.open ||
+          isLoading || loadError || savingRef.current) return;
+      if (e.shiftKey) openSaveAs();
+      else void handleSave().catch(() => {});
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleSave, isActiveTab]);
+  }, [handleSave, isActiveTab, isLoading, loadError, openSaveAs]);
 
   const adjustNotebookZoom = useCallback((action: NotebookZoomAction) => {
     setNotebookZoom((current) => {
@@ -1113,7 +1168,8 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
         activeCellType={activeCellType}
         zoom={notebookZoom}
         onZoom={adjustNotebookZoom}
-        onSave={handleSave}
+        onSave={() => { void handleSave().catch(() => {}); }}
+        onSaveAs={openSaveAs}
         onAddCode={() => handleAddCell('code')}
         onAddMarkdown={() => handleAddCell('markdown')}
         onRunSelected={() => {
@@ -1134,6 +1190,41 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
           handleCellTypeChange(activeCellIndex, type)
         }
       />
+
+      <dialog
+        ref={saveAsDialogRef}
+        className="workbench-dialog"
+        aria-labelledby={saveAsTitleId}
+        onCancel={event => {
+          if (savingRef.current) event.preventDefault();
+        }}
+      >
+        <form onSubmit={handleSaveAs}>
+          <h2 id={saveAsTitleId} className="mb-3 font-semibold">{t('Save Notebook As…')}</h2>
+          <label className="flex flex-col gap-1.5 text-sm">
+            {t('Path on the Jupyter server')}
+            <input
+              autoFocus
+              required
+              spellCheck={false}
+              value={saveAsPath}
+              readOnly={isSaving}
+              onChange={event => {
+                setSaveAsPath(event.target.value);
+                setSaveAsError('');
+              }}
+            />
+          </label>
+          {saveAsError && <p role="alert" className="mt-2 break-words text-xs text-nb-error-text">{saveAsError}</p>}
+          <div className="workbench-dialog__actions">
+            <button type="button" className="btn btn-ghost" disabled={isSaving}
+              onClick={() => saveAsDialogRef.current?.close()}>{t('Cancel')}</button>
+            <button type="submit" className="btn btn-primary" disabled={isSaving || !saveAsPath.trim()}>
+              {isSaving ? t('Saving...') : t('Save')}
+            </button>
+          </div>
+        </form>
+      </dialog>
 
       {kernelDraft !== null && (
         <form className="flex flex-wrap items-center gap-3 px-3.5 py-2 text-xs" onSubmit={event => {

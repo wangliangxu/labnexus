@@ -115,6 +115,7 @@ export interface Cell {
   cell_type: CellType;
   source: string | string[];
   metadata: Record<string, unknown>;
+  attachments?: Record<string, Record<string, unknown>>;
   id?: string;
   execution_count?: number | null;
   outputs: CellOutput[];

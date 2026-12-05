@@ -550,7 +550,7 @@ button:focus-visible, [role="button"]:focus-visible {
 }
 ::selection { background: var(--bg-selected); }
 
-.close-tab-dialog {
+.workbench-dialog {
   position: fixed;
   inset: 0;
   margin: auto;
@@ -563,11 +563,11 @@ button:focus-visible, [role="button"]:focus-visible {
   box-shadow: var(--shadow-lg);
 }
 
-.close-tab-dialog::backdrop {
+.workbench-dialog::backdrop {
   background: rgb(0 0 0 / 45%);
 }
 
-.close-tab-dialog__actions {
+.workbench-dialog__actions {
   display: flex;
   justify-content: flex-end;
   gap: var(--space-2);

@@ -10,6 +10,23 @@ export interface TreeNode extends ContentItem {
   isLoading?: boolean;
 }
 
+export function insertExplorerFile(tree: TreeNode[], item: ContentItem): TreeNode[] {
+  const parent = item.path.slice(0, Math.max(0, item.path.lastIndexOf('/')));
+  const insert = (nodes: TreeNode[], directory: string): TreeNode[] => {
+    if (directory === parent) {
+      return [...nodes.filter((node) => node.path !== item.path), item];
+    }
+    const index = nodes.findIndex((node) => parent === node.path || parent.startsWith(node.path + '/'));
+    if (index === -1) return nodes;
+    const node = nodes[index];
+    if (!node.children) return nodes;
+    const children = insert(node.children, node.path);
+    if (children === node.children) return nodes;
+    return nodes.map((entry, position) => position === index ? { ...entry, children } : entry);
+  };
+  return insert(tree, '');
+}
+
 export async function listExpandedDirectories(
   tree: TreeNode[],
   listDirectory: (path: string) => Promise<TreeNode[]>

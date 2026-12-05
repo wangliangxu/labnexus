@@ -97,6 +97,14 @@ export async function jupyterSaveContent(
   return invoke('jupyter_save_content', { serverId, path, content });
 }
 
+export async function jupyterSaveNotebookAs(
+  path: string,
+  content: unknown,
+  serverId?: string
+): Promise<ContentItem> {
+  return invoke('jupyter_save_notebook_as', { serverId, path, content });
+}
+
 export async function jupyterCreateContent(
   path: string,
   contentType: string,

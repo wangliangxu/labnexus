@@ -745,6 +745,18 @@ pub async fn jupyter_save_content(
     client.save_content(&path, &content).await
 }
 
+/// Save a notebook snapshot as a new file on its Jupyter server.
+#[tauri::command]
+pub async fn jupyter_save_notebook_as(
+    state: State<'_, AppState>,
+    server_id: Option<String>,
+    path: String,
+    content: serde_json::Value,
+) -> Result<ContentItem, AppError> {
+    let client = get_client(&state, server_id.as_deref()).await?;
+    client.save_notebook_as(&path, &content).await
+}
+
 /// Create a new file, notebook, or directory.
 #[tauri::command]
 pub async fn jupyter_create_content(

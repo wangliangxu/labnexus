@@ -56,12 +56,13 @@ try {
     defaultKernelName: 'geo', onSpecifyKernel: noop, onSaveKernel: noop,
     canSelectKernel: true, onSelectKernel: noop, status: 'idle', isDirty: true,
     isSaving: false, isConnecting: false, canRun: true, activeCellType: 'code', zoom: 120, onZoom: noop,
-    onSave: noop, onAddCode: noop, onAddMarkdown: noop, onRunSelected: noop, onRunAll: noop,
+    onSave: noop, onSaveAs: noop, onAddCode: noop, onAddMarkdown: noop, onRunSelected: noop, onRunAll: noop,
     onInterrupt: noop, onRestart: noop, onConnect: noop, onActiveCellTypeChange: noop,
   }));
   const chinese = renderToolbar();
   assert(chinese.includes('aria-label="当前会话内核"') && chinese.includes('默认内核：geo') && chinese.indexOf('临时指定内核…') > chinese.indexOf('默认内核：geo') && chinese.includes('将当前内核保存到 Notebook'), 'toolbar exposes session kernel options');
   assert(chinese.includes('全部运行') && chinese.includes('保存 Notebook') && chinese.includes('空闲'), 'toolbar Chinese controls and statuses');
+  assert(chinese.includes('另存为（Ctrl+Shift+S / Cmd+Shift+S）'), 'Save As tooltip is localized');
   assert(chinese.includes('重置 Notebook 缩放（当前 120%）') && chinese.includes('aria-label="放大"'), 'zoom controls are localized');
   assert(chinese.includes('value="code"') && chinese.includes('science.ipynb'), 'translation preserves protocol values and user filenames');
   saveGlobalSettings({ ...loadGlobalSettings(), language: 'en' });

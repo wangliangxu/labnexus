@@ -5,7 +5,7 @@ import { localizeStatus, t, useLocale } from './i18n';
  */
 
 import { LocalJupyterPanel } from './components/explorer/LocalJupyterPanel';
-import { LOCAL_JUPYTER_SERVER_ID, type JupyterServerConfig } from './types/jupyter';
+import { LOCAL_JUPYTER_SERVER_ID, type ContentItem, type JupyterServerConfig } from './types/jupyter';
 import { lazy, Suspense, useState, useMemo, useRef, useCallback, useEffect, type SetStateAction } from 'react';
 import {
   Plus,
@@ -39,7 +39,7 @@ const AgentChatPanel = lazy(() =>
 const ViewFallback = () => <div className="app-view-loading" aria-busy="true" />;
 import { ConnectionPanel } from './components/explorer/ConnectionPanel';
 import { FileExplorer } from './components/explorer/FileExplorer';
-import type { TreeNode } from './components/explorer/fileExplorerTree';
+import { insertExplorerFile, type TreeNode } from './components/explorer/fileExplorerTree';
 import { StatusBar } from './components/common/StatusBar';
 import { WelcomeScreen } from './components/common/WelcomeScreen';
 import { WorkbenchTabs, type TabItem } from './components/common/WorkbenchTabs';
@@ -292,9 +292,8 @@ function App() {
   }, []);
 
   // Open notebook or file in a tab
-  const handleFileOpen = (path: string, type: string) => {
+  const handleFileOpen = (path: string, type: string, boundServerId = activeServerId || undefined) => {
     const title = path.split('/').pop() || path;
-    const boundServerId = activeServerId || undefined;
     const tabId = boundServerId ? `${boundServerId}:${path}` : path;
     const isNotebook = type === 'notebook' || path.toLowerCase().endsWith('.ipynb');
 
@@ -313,6 +312,19 @@ function App() {
       ];
     });
     setActiveTabId(tabId);
+  };
+
+  const handleNotebookSavedAs = (notebook: ContentItem, serverId?: string) => {
+    if (serverId) {
+      if (!connectedServerIdsRef.current.has(serverId)) return;
+      setExplorerTrees((current) => {
+        const tree = current[serverId];
+        if (!tree) return current;
+        const next = insertExplorerFile(tree, notebook);
+        return next === tree ? current : { ...current, [serverId]: next };
+      });
+    }
+    handleFileOpen(notebook.path, 'notebook', serverId);
   };
 
   const handleFileRenamed = useCallback(
@@ -799,6 +811,7 @@ function App() {
                           isActiveTab={isCurrent}
                           onClose={() => handleCloseTab(tab.id)}
                           onDirtyChange={(dirty) => handleTabDirtyChange(tab.id, dirty)}
+                          onSavedAs={handleNotebookSavedAs}
                           onContextChange={handleWorkspaceContextChange}
                           showHeadingNumbers={showHeadingNumbers}
                           tocOwnerId={isCurrent ? tab.id : undefined}
@@ -840,7 +853,7 @@ function App() {
       />
       <dialog
         ref={closeTabDialogRef}
-        className="close-tab-dialog"
+        className="workbench-dialog"
         aria-labelledby="close-tab-dialog-message"
         onClose={() => setTabToClose(null)}
       >
@@ -849,7 +862,7 @@ function App() {
             <p id="close-tab-dialog-message">
               {t('"{name}" has unsaved changes. Close without saving?', { name: tabToClose.title })}
             </p>
-            <div className="close-tab-dialog__actions">
+            <div className="workbench-dialog__actions">
               <button type="button" className="btn btn-ghost" autoFocus onClick={() => closeTabDialogRef.current?.close()}>
                 {t('Cancel')}
               </button>
