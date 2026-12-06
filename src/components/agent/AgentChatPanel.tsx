@@ -86,12 +86,12 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
       return;
     }
     void refreshSessions();
-    void agentGetConfig().then(setAiConfig).catch(() => setAiConfig(null));
+    void agentGetConfig(true).then(setAiConfig).catch(() => setAiConfig(null));
     void agentGetMcpConfig().then((config) => setMcpCount(config.servers.filter((server) => server.enabled).length)).catch(() => setMcpCount(0));
   }, [isOpen]);
 
   useEffect(() => {
-    const refresh = () => { if (isTauri()) void agentGetConfig().then(setAiConfig).catch(() => {}); };
+    const refresh = () => { if (isTauri()) void agentGetConfig(true).then(setAiConfig).catch(() => {}); };
     window.addEventListener('labnexus:ai-config-changed', refresh);
     return () => window.removeEventListener('labnexus:ai-config-changed', refresh);
   }, []);

@@ -207,9 +207,6 @@ impl LlmClient {
         };
         let config = &effective;
         let base_url = &config.remote.base_url;
-        let api_key = subscription_token
-            .as_deref()
-            .unwrap_or(&config.remote.api_key);
         let timeout_seconds = config.remote.timeout_seconds;
         let enabled = config.remote.enabled;
 
@@ -242,6 +239,10 @@ impl LlmClient {
             build_responses_payload(config, messages, tools)?
         } else {
             build_remote_payload(config, messages, tools)
+        };
+        let api_key = match subscription_token.as_deref() {
+            Some(token) => token,
+            None => config.remote_api_key()?,
         };
 
         use std::hash::{Hash, Hasher};

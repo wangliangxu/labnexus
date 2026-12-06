@@ -2,7 +2,7 @@
 //!
 //! These commands are exposed to the frontend via Tauri's invoke mechanism.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, State};
 
@@ -15,79 +15,154 @@ use crate::state::{AppState, ManagedConnection};
 
 // ─── Connection Management ─────────────────────────────────────────────
 
-/// Connect to a remote Jupyter server.
 const JUPYTER_KEYCHAIN_SERVICE: &str = "com.labnexus.jupyter";
 const REDACTED_SECRET: &str = "••••••••";
+static SERVER_CREDENTIALS: Mutex<()> = Mutex::new(());
 
-async fn resolve_and_persist_server_secrets(state: &AppState, config: &mut JupyterServerConfig) {
-    let token_account = format!("token:{}", config.id);
-    if config.remote_launch.is_some() {
-        return;
-    }
-    if config.token.as_deref() == Some(REDACTED_SECRET) {
-        let in_memory = state
-            .connections
-            .read()
-            .await
-            .get(&config.id)
-            .and_then(|c| c.config.token.clone())
-            .filter(|t| t != REDACTED_SECRET && !t.is_empty());
-        if let Ok(Some(token)) =
-            crate::secrets::load_secret(JUPYTER_KEYCHAIN_SERVICE, &token_account)
-        {
-            config.token = Some(token);
-        } else if let Some(token) = in_memory {
-            config.token = Some(token);
-        } else {
-            // Never send the redaction placeholder as a real token.
-            log::warn!("Token for server {} is unavailable; re-enter it", config.id);
-            config.token = None;
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+struct ServerCredentials {
+    token: Option<String>,
+    proxy_password: Option<String>,
+}
+
+impl ServerCredentials {
+    fn load(
+        server_id: &str,
+        account: &str,
+        keep_token: bool,
+        keep_proxy: bool,
+    ) -> Result<(Self, bool), String> {
+        if !keep_token && !keep_proxy {
+            return Ok((Self::default(), true));
         }
-    } else if let Some(token) = config.token.as_deref() {
-        if !token.is_empty() && config.id != crate::jupyter::local::LOCAL_SERVER_ID {
+        if let Some(bundle) = crate::secrets::load_secret(JUPYTER_KEYCHAIN_SERVICE, account)? {
+            let credentials = serde_json::from_str(&bundle).map_err(|error| error.to_string())?;
+            return Ok((credentials, false));
+        }
+
+        let read_legacy = |kind| {
+            crate::secrets::load_legacy_secret(
+                JUPYTER_KEYCHAIN_SERVICE,
+                &format!("{kind}:{server_id}"),
+            )
+        };
+        Ok((
+            Self {
+                token: if keep_token {
+                    read_legacy("token")?
+                } else {
+                    None
+                },
+                proxy_password: if keep_proxy {
+                    read_legacy("proxy")?
+                } else {
+                    None
+                },
+            },
+            true,
+        ))
+    }
+
+    fn save(&self, account: &str) -> Result<(), String> {
+        let value = serde_json::to_string(self).map_err(|error| error.to_string())?;
+        crate::secrets::save_secret(JUPYTER_KEYCHAIN_SERVICE, account, &value)
+    }
+}
+
+fn apply_server_credentials(
+    server_id: &str,
+    token: Option<String>,
+    proxy_password: Option<String>,
+) -> Result<ServerCredentials, String> {
+    let _guard = SERVER_CREDENTIALS
+        .lock()
+        .map_err(|_| "Server credential lock failed")?;
+    let account = format!("server:{server_id}");
+    let requested_update = token.is_some() || proxy_password.is_some();
+    let (mut credentials, legacy) = ServerCredentials::load(
+        server_id,
+        &account,
+        token.is_none(),
+        proxy_password.is_none(),
+    )?;
+    let mut changed = false;
+    for (stored, update) in [
+        (&mut credentials.token, token),
+        (&mut credentials.proxy_password, proxy_password),
+    ] {
+        if let Some(update) = update {
+            let update = Some(update).filter(|value| !value.is_empty());
+            changed |= *stored != update;
+            *stored = update;
+        }
+    }
+
+    if (!legacy && !changed)
+        || (!requested_update
+            && credentials.token.is_none()
+            && credentials.proxy_password.is_none())
+    {
+        return Ok(credentials);
+    }
+    if let Err(error) = credentials.save(&account) {
+        if legacy && !requested_update {
+            // A failed migration leaves the old entries available for retry.
+            log::warn!("Could not migrate saved server credentials: {error}");
+            return Ok(credentials);
+        }
+        return Err(error);
+    }
+    if legacy {
+        for kind in ["token", "proxy"] {
+            let old_account = format!("{kind}:{server_id}");
             if let Err(error) =
-                crate::secrets::save_secret(JUPYTER_KEYCHAIN_SERVICE, &token_account, token)
+                crate::secrets::save_secret(JUPYTER_KEYCHAIN_SERVICE, &old_account, "")
             {
-                log::warn!("Failed to store Jupyter token: {}", error);
+                log::warn!("Could not remove a migrated server credential: {error}");
             }
         }
+    }
+    Ok(credentials)
+}
+
+fn resolve_and_persist_server_secrets(config: &mut JupyterServerConfig) -> Result<(), AppError> {
+    if config.remote_launch.is_some() || config.id == crate::jupyter::local::LOCAL_SERVER_ID {
+        return Ok(());
+    }
+    let token = config.token.as_deref();
+    let proxy_password = config
+        .proxy
+        .as_ref()
+        .and_then(|proxy| proxy.password.as_deref());
+    let needs_saved = token == Some(REDACTED_SECRET) || proxy_password == Some(REDACTED_SECRET);
+    let supplied = |value: Option<&str>| {
+        value
+            .filter(|value| !value.is_empty() && *value != REDACTED_SECRET)
+            .map(str::to_owned)
+    };
+    let token_update = supplied(token);
+    let proxy_update = supplied(proxy_password);
+    if !needs_saved && token_update.is_none() && proxy_update.is_none() {
+        return Ok(());
     }
 
-    if let Some(proxy) = config.proxy.as_mut() {
-        let proxy_account = format!("proxy:{}", config.id);
-        if proxy.password.as_deref() == Some(REDACTED_SECRET) {
-            let in_memory = state
-                .connections
-                .read()
-                .await
-                .get(&config.id)
-                .and_then(|c| c.config.proxy.as_ref())
-                .and_then(|p| p.password.clone())
-                .filter(|p| p != REDACTED_SECRET && !p.is_empty());
-            if let Ok(Some(pass)) =
-                crate::secrets::load_secret(JUPYTER_KEYCHAIN_SERVICE, &proxy_account)
-            {
-                proxy.password = Some(pass);
-            } else if let Some(pass) = in_memory {
-                proxy.password = Some(pass);
-            } else {
-                // Never send the redaction placeholder as a real password.
-                log::warn!(
-                    "Proxy password for server {} is unavailable; re-enter it",
-                    config.id
-                );
-                proxy.password = None;
-            }
-        } else if let Some(pass) = proxy.password.as_deref() {
-            if !pass.is_empty() {
-                if let Err(error) =
-                    crate::secrets::save_secret(JUPYTER_KEYCHAIN_SERVICE, &proxy_account, pass)
-                {
-                    log::warn!("Failed to store proxy password: {}", error);
-                }
-            }
+    let credentials = match apply_server_credentials(&config.id, token_update, proxy_update) {
+        Ok(credentials) => credentials,
+        Err(error) if !needs_saved => {
+            log::warn!("Could not save server credentials: {error}");
+            return Ok(());
+        }
+        Err(error) => return Err(AppError::JupyterConnection(error)),
+    };
+    if token == Some(REDACTED_SECRET) {
+        config.token = credentials.token;
+    }
+    if proxy_password == Some(REDACTED_SECRET) {
+        if let Some(proxy) = config.proxy.as_mut() {
+            proxy.password = credentials.proxy_password;
         }
     }
+    Ok(())
 }
 
 /// Save credentials for the next connection without touching the live client.
@@ -102,28 +177,10 @@ pub async fn jupyter_save_server_credentials(
             "Managed servers use generated credentials.".into(),
         ));
     }
-    let mut changes = Vec::new();
-    for (kind, value) in [("token", token), ("proxy", proxy_password)] {
-        if let Some(value) = value.filter(|value| value != REDACTED_SECRET) {
-            let account = format!("{kind}:{server_id}");
-            let previous = crate::secrets::load_secret(JUPYTER_KEYCHAIN_SERVICE, &account)
-                .map_err(AppError::Other)?;
-            changes.push((account, value, previous));
-        }
-    }
-    for (index, (account, value, _)) in changes.iter().enumerate() {
-        if let Err(error) = crate::secrets::save_secret(JUPYTER_KEYCHAIN_SERVICE, account, value) {
-            for (account, _, previous) in &changes[..index] {
-                if let Err(error) = crate::secrets::save_secret(
-                    JUPYTER_KEYCHAIN_SERVICE,
-                    account,
-                    previous.as_deref().unwrap_or_default(),
-                ) {
-                    log::error!("Failed to restore a Jupyter credential: {error}");
-                }
-            }
-            return Err(AppError::Other(error));
-        }
+    let token = token.filter(|value| value != REDACTED_SECRET);
+    let proxy_password = proxy_password.filter(|value| value != REDACTED_SECRET);
+    if token.is_some() || proxy_password.is_some() {
+        apply_server_credentials(&server_id, token, proxy_password).map_err(AppError::Other)?;
     }
     Ok(())
 }
@@ -140,7 +197,7 @@ pub async fn jupyter_connect(
             "Start this managed Jupyter server through its SSH launch profile.".into(),
         ));
     }
-    resolve_and_persist_server_secrets(&state, &mut config).await;
+    resolve_and_persist_server_secrets(&mut config)?;
     connect_server(state, app, config, None).await
 }
 
@@ -403,7 +460,14 @@ pub async fn jupyter_hub_login(
         proxy: req.proxy.take(),
         remote_launch: None,
     };
-    resolve_and_persist_server_secrets(&state, &mut config).await;
+    if config
+        .proxy
+        .as_ref()
+        .and_then(|proxy| proxy.password.as_deref())
+        == Some(REDACTED_SECRET)
+    {
+        resolve_and_persist_server_secrets(&mut config)?;
+    }
     let ssh = SshTunnel::for_proxy(config.proxy.as_ref()).await?;
     let http = build_http_client(config.proxy.as_ref(), ssh.as_deref())?;
 
@@ -562,7 +626,7 @@ pub async fn jupyter_hub_login(
 
     config.base_url = format!("{}{}", base_url, server_path.trim_end_matches('/'));
     config.token = Some(token);
-    resolve_and_persist_server_secrets(&state, &mut config).await;
+    resolve_and_persist_server_secrets(&mut config)?;
 
     // Connect using normal jupyter_connect flow
     connect_server(state, app, config, ssh).await
@@ -1195,6 +1259,44 @@ async fn get_client(state: &AppState, server_id: Option<&str>) -> Result<Jupyter
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "creates disposable items in the macOS login keychain"]
+    fn migrates_legacy_credentials_and_preserves_the_unchanged_field() {
+        use security_framework::passwords::set_generic_password;
+
+        struct TestServer(String);
+        impl Drop for TestServer {
+            fn drop(&mut self) {
+                for kind in ["token", "proxy", "server"] {
+                    let _ = crate::secrets::save_secret(
+                        JUPYTER_KEYCHAIN_SERVICE,
+                        &format!("{kind}:{}", self.0),
+                        "",
+                    );
+                }
+            }
+        }
+
+        let server = TestServer(format!("credential-test-{}", uuid::Uuid::new_v4()));
+        let token_account = format!("token:{}", server.0);
+        let proxy_account = format!("proxy:{}", server.0);
+        set_generic_password(JUPYTER_KEYCHAIN_SERVICE, &token_account, b"test-token").unwrap();
+        set_generic_password(JUPYTER_KEYCHAIN_SERVICE, &proxy_account, b"test-password").unwrap();
+
+        let migrated = apply_server_credentials(&server.0, None, None).unwrap();
+        assert_eq!(migrated.token.as_deref(), Some("test-token"));
+        assert_eq!(migrated.proxy_password.as_deref(), Some("test-password"));
+        for account in [token_account, proxy_account] {
+            assert!(!crate::secrets::has_secret(JUPYTER_KEYCHAIN_SERVICE, &account).unwrap());
+        }
+
+        apply_server_credentials(&server.0, None, Some(String::new())).unwrap();
+        let updated = apply_server_credentials(&server.0, None, None).unwrap();
+        assert_eq!(updated.token.as_deref(), Some("test-token"));
+        assert!(updated.proxy_password.is_none());
+    }
 
     #[test]
     fn hub_spawn_url_converts_to_default_server_api_paths() {

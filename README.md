@@ -2,7 +2,13 @@
 
 **LabNexus** 是一款基于 **Tauri v2 (Rust)** 与 **React 19 (TypeScript)** 构建的原生桌面端远程 JupyterLab 客户端与科学计算 AI Agent 工作台。它专为连接远程算力集群、内网 GPU 服务器以及本地科学计算环境而设计，将多标签页 Notebook/代码编辑、SSH/SOCKS5 隧道穿透、远程终端与支持 MCP 协议的 ReAct 智能体深度融合在轻量级原生桌面应用中。
 
-> **Current Version**: `v0.7.10`
+> **Current Version**: `v0.7.11`
+
+### v0.7.11 更新
+
+- 启动时恢复上次打开的 Notebook 标签页。
+- 合并同一服务器的钥匙串凭据，按需读取 AI API Key，macOS 签名版支持 Touch ID。
+- 详细变更见 [v0.7.11 版本说明](docs/releases/v0.7.11.md)。
 
 ### v0.7.10 更新
 
@@ -362,9 +368,11 @@ npm run tauri build
 
 ```bash
 # 确认版本更新已提交并推送后，为当前提交创建标签
-# 当前版本为 0.7.10，后续发布请替换为新的版本号
-git tag v0.7.10
-git push origin v0.7.10
+# 当前版本为 0.7.11，后续发布请替换为新的版本号
+git tag v0.7.11
+git push origin v0.7.11
 ```
 
 工作流使用 GitHub 自动提供的 `GITHUB_TOKEN`，无需额外配置个人访问令牌。当前产物未配置开发者证书签名，macOS 产物也未公证，安装时系统可能提示来源未验证；面向正式分发时应另行配置 Apple / Windows 代码签名。打包不包含 Python 或 Jupyter 环境，使用本地 Jupyter 功能仍需自行安装。
+
+macOS 签名版可在读取服务器、AI 或 MCP 凭据时使用 Touch ID，指纹不可用时由系统提供密码验证。启用此功能的构建需有获授权的应用标识或钥匙串访问组。打包时通过 Tauri 的 `bundle.macOS.entitlements` 指定签名权限文件，并通过 `bundle.macOS.files` 将匹配的描述文件嵌入为 `Contents/embedded.provisionprofile`。使用同一应用标识和钥匙串访问组发布更新，可继续读取已经迁移的凭据。未签名的构建继续使用登录钥匙串。

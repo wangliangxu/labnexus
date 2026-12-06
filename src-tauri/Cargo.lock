@@ -2343,11 +2343,12 @@ dependencies = [
 
 [[package]]
 name = "labnexus"
-version = "0.7.10"
+version = "0.7.11"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "chrono",
+ "core-foundation 0.10.1",
  "env_logger",
  "fs2",
  "futures-util",
@@ -2356,6 +2357,8 @@ dependencies = [
  "log",
  "native-tls",
  "reqwest 0.12.28",
+ "security-framework 3.7.0",
+ "security-framework-sys",
  "serde",
  "serde_json",
  "sha2",

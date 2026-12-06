@@ -297,8 +297,8 @@ export async function agentCompleteNotebookAction(
   return invoke('agent_complete_notebook_action', { actionId, success, message });
 }
 
-export async function agentGetConfig(): Promise<AiConfig> {
-  return invoke('agent_get_config');
+export async function agentGetConfig(summaryOnly = false): Promise<AiConfig> {
+  return invoke('agent_get_config', { summaryOnly });
 }
 
 export async function agentSaveConfig(config: AiConfig): Promise<void> {

@@ -1,6 +1,6 @@
 [package]
 name = "labnexus"
-version = "0.7.10"
+version = "0.7.11"
 description = "LabNexus — Remote JupyterLab Client with AI Agent"
 authors = ["wangliangxu"]
 edition = "2021"
@@ -68,6 +68,9 @@ env_logger = "0.11"
 # Cross-platform OS credential storage (macOS Keychain / Windows Credential Manager / Secret Service)
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6", features = ["apple-native"] }
+security-framework = { version = "3.7", features = ["OSX_10_15"] }
+security-framework-sys = "2.17"
+core-foundation = "0.10"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3.6", features = ["windows-native"] }

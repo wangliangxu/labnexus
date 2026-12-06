@@ -712,21 +712,36 @@ struct McpSecretsBundle {
     headers: HashMap<String, HashMap<String, String>>,
 }
 
-pub fn load_external_mcp_config() -> Result<ExternalMcpConfigFile, String> {
+pub fn read_external_mcp_config() -> Result<ExternalMcpConfigFile, String> {
     let path = external_mcp_config_path();
     if !path.exists() {
         return Ok(ExternalMcpConfigFile::default());
     }
     let content = std::fs::read_to_string(&path)
         .map_err(|error| format!("Failed to read MCP config {:?}: {}", path, error))?;
-    let mut config: ExternalMcpConfigFile = serde_json::from_str(&content)
-        .map_err(|error| format!("Invalid MCP config {:?}: {}", path, error))?;
+    serde_json::from_str(&content)
+        .map_err(|error| format!("Invalid MCP config {:?}: {}", path, error))
+}
 
+pub fn load_external_mcp_config() -> Result<ExternalMcpConfigFile, String> {
+    let mut config = read_external_mcp_config()?;
     {
-        let mut bundle = crate::secrets::load_secret(MCP_KEYCHAIN_SERVICE, MCP_KEYCHAIN_ACCOUNT)
-            .ok()
-            .flatten()
-            .and_then(|raw| serde_json::from_str::<McpSecretsBundle>(&raw).ok())
+        let needs_saved_values = config.servers.iter().any(|server| {
+            server
+                .env
+                .values()
+                .chain(server.headers.values())
+                .any(String::is_empty)
+        });
+        let saved_values = if needs_saved_values {
+            crate::secrets::load_secret(MCP_KEYCHAIN_SERVICE, MCP_KEYCHAIN_ACCOUNT)?
+        } else {
+            None
+        };
+        let mut bundle = saved_values
+            .map(|raw| serde_json::from_str::<McpSecretsBundle>(&raw))
+            .transpose()
+            .map_err(|error| format!("Invalid saved MCP credentials: {error}"))?
             .unwrap_or_default();
 
         let mut migrated_plaintext = false;
@@ -793,11 +808,19 @@ pub fn save_external_mcp_config(config: &ExternalMcpConfigFile) -> Result<(), St
                 }
             }
         }
-        if let Ok(serialized) = serde_json::to_string(&bundle) {
-            if let Err(err) =
-                crate::secrets::save_secret(MCP_KEYCHAIN_SERVICE, MCP_KEYCHAIN_ACCOUNT, &serialized)
+        let serialized = if bundle.env.is_empty() && bundle.headers.is_empty() {
+            String::new()
+        } else {
+            serde_json::to_string(&bundle).map_err(|error| error.to_string())?
+        };
+        if let Err(error) =
+            crate::secrets::save_secret(MCP_KEYCHAIN_SERVICE, MCP_KEYCHAIN_ACCOUNT, &serialized)
+        {
+            #[cfg(not(target_os = "linux"))]
+            return Err(format!("Could not save MCP credentials: {error}"));
+            #[cfg(target_os = "linux")]
             {
-                log::warn!("Failed to store MCP secrets in credential store: {}", err);
+                log::warn!("Failed to store MCP secrets in credential store: {error}");
                 disk_config = config.clone();
             }
         }

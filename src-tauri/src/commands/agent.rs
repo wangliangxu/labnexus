@@ -1,18 +1,17 @@
 //! LabNexus — Tauri IPC commands for AI Agent.
 
+use crate::agent::config::{ai_api_key_is_saved, read_ai_config, REDACTED_API_KEY};
 use crate::agent::mcp::{
-    load_external_mcp_config, save_external_mcp_config, ExternalMcpConfigFile,
+    load_external_mcp_config, read_external_mcp_config, save_external_mcp_config,
+    ExternalMcpConfigFile,
 };
 use crate::agent::session::AgentSessionListItem;
 use crate::agent::{
-    load_ai_config, save_ai_config, AgentChatContext, AgentMessage, AgentTrace, AiConfig,
-    KnowledgeEntry, Skill,
+    save_ai_config, AgentChatContext, AgentMessage, AgentTrace, AiConfig, KnowledgeEntry, Skill,
 };
 use crate::error::AppError;
 use crate::state::AppState;
 use tauri::{AppHandle, State};
-
-const REDACTED_API_KEY: &str = "••••••••";
 
 /// Start or continue an agent chat/task in the ReAct loop.
 #[tauri::command]
@@ -86,9 +85,11 @@ pub async fn agent_complete_notebook_action(
 
 /// Retrieve the current AI configuration.
 #[tauri::command]
-pub async fn agent_get_config() -> Result<AiConfig, AppError> {
-    let mut config = load_ai_config();
-    if !config.remote.api_key.is_empty() {
+pub async fn agent_get_config(summary_only: Option<bool>) -> Result<AiConfig, AppError> {
+    let mut config = read_ai_config();
+    if !config.remote.api_key.is_empty()
+        || (!summary_only.unwrap_or(false) && ai_api_key_is_saved().unwrap_or(true))
+    {
         config.remote.api_key = REDACTED_API_KEY.to_string();
     }
     Ok(config)
@@ -98,11 +99,8 @@ pub async fn agent_get_config() -> Result<AiConfig, AppError> {
 #[tauri::command]
 pub async fn agent_save_config(
     state: State<'_, AppState>,
-    mut config: AiConfig,
+    config: AiConfig,
 ) -> Result<(), AppError> {
-    if config.remote.api_key == REDACTED_API_KEY {
-        config.remote.api_key = load_ai_config().remote.api_key;
-    }
     save_ai_config(&config)?;
     state.agent.llm.reset_network().await;
     Ok(())
@@ -111,7 +109,7 @@ pub async fn agent_save_config(
 /// Retrieve external MCP server configuration.
 #[tauri::command]
 pub async fn agent_get_mcp_config() -> Result<ExternalMcpConfigFile, AppError> {
-    let mut config = load_external_mcp_config().map_err(AppError::Agent)?;
+    let mut config = read_external_mcp_config().map_err(AppError::Agent)?;
     for server in &mut config.servers {
         for value in server.env.values_mut() {
             *value = REDACTED_API_KEY.to_string();
@@ -129,27 +127,36 @@ pub async fn agent_save_mcp_config(
     state: State<'_, AppState>,
     mut config: ExternalMcpConfigFile,
 ) -> Result<Vec<String>, AppError> {
-    let existing = load_external_mcp_config().unwrap_or_default();
+    let needs_saved_values = config.servers.iter().any(|server| {
+        server
+            .env
+            .values()
+            .chain(server.headers.values())
+            .any(|value| value == REDACTED_API_KEY)
+    });
+    let existing = if needs_saved_values {
+        load_external_mcp_config().map_err(AppError::Agent)?
+    } else {
+        ExternalMcpConfigFile::default()
+    };
     for server in &mut config.servers {
-        if let Some(previous) = existing.servers.iter().find(|item| item.id == server.id) {
-            for (key, value) in &mut server.env {
+        let previous = existing.servers.iter().find(|item| item.id == server.id);
+        for (values, saved) in [
+            (&mut server.env, previous.map(|item| &item.env)),
+            (&mut server.headers, previous.map(|item| &item.headers)),
+        ] {
+            for (key, value) in values {
                 if value == REDACTED_API_KEY {
-                    if let Some(previous_value) = previous.env.get(key) {
-                        *value = previous_value.clone();
-                    }
-                }
-            }
-            for (key, value) in &mut server.headers {
-                if value == REDACTED_API_KEY {
-                    if let Some(previous_value) = previous.headers.get(key) {
-                        *value = previous_value.clone();
-                    }
+                    *value = saved
+                        .and_then(|values| values.get(key))
+                        .cloned()
+                        .unwrap_or_default();
                 }
             }
         }
     }
     save_external_mcp_config(&config).map_err(AppError::Agent)?;
-    Ok(state.agent.tools.refresh_external_tools().await)
+    Ok(state.agent.tools.refresh_external_tools_from(config).await)
 }
 
 #[tauri::command]

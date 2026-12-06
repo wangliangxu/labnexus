@@ -7,13 +7,29 @@ use crate::error::AppError;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
 
 const KEYCHAIN_SERVICE: &str = "com.labnexus.ai";
 const KEYCHAIN_ACCOUNT: &str = "remote-api-key";
+pub const REDACTED_API_KEY: &str = "••••••••";
+static CONFIG_WRITE: Mutex<()> = Mutex::new(());
+
+#[derive(Default)]
+struct SavedApiKey(OnceLock<Result<Option<String>, String>>);
+
+impl std::fmt::Debug for SavedApiKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SavedApiKey")
+            .finish_non_exhaustive()
+    }
+}
 
 /// Top-level AI configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiConfig {
+    #[serde(skip)]
+    saved_api_key: Option<Arc<SavedApiKey>>,
     /// Active provider: "remote" | "ollama"
     pub provider: String,
     pub remote: RemoteApiConfig,
@@ -80,6 +96,7 @@ pub struct ResilienceConfig {
 impl Default for AiConfig {
     fn default() -> Self {
         Self {
+            saved_api_key: None,
             provider: "remote".to_string(),
             remote: RemoteApiConfig::default(),
             ollama: OllamaConfig::default(),
@@ -190,9 +207,9 @@ pub fn get_config_path() -> PathBuf {
 }
 
 /// Load AI configuration from disk. Returns default if file is missing or invalid.
-pub fn load_ai_config() -> AiConfig {
+pub fn read_ai_config() -> AiConfig {
     let path = get_config_path();
-    let mut config = if !path.exists() {
+    if !path.exists() {
         AiConfig::default()
     } else {
         match fs::read_to_string(&path) {
@@ -222,40 +239,76 @@ pub fn load_ai_config() -> AiConfig {
                 AiConfig::default()
             }
         }
-    };
+    }
+}
 
-    {
-        if config.remote.api_key.is_empty() {
-            match load_keychain_api_key() {
-                Ok(Some(secret)) => config.remote.api_key = secret,
-                Ok(None) => {}
-                Err(error) => log::warn!("Failed to load API key from Keychain: {}", error),
-            }
-        } else {
-            // One-time migration from legacy plaintext config.
-            match save_keychain_api_key(&config.remote.api_key) {
-                Ok(()) => {
-                    let mut sanitized = config.clone();
-                    sanitized.remote.api_key.clear();
-                    if let Err(error) = write_config_file(&sanitized) {
-                        log::warn!("Failed to remove migrated API key from config: {}", error);
-                    }
+pub fn load_ai_config() -> AiConfig {
+    let mut config = read_ai_config();
+    config.saved_api_key = Some(Arc::new(SavedApiKey::default()));
+    config
+}
+
+impl AiConfig {
+    pub fn remote_api_key(&self) -> Result<&str, AppError> {
+        let Some(saved) = &self.saved_api_key else {
+            return Ok(&self.remote.api_key);
+        };
+        saved
+            .0
+            .get_or_init(|| {
+                if self.remote.api_key.is_empty() {
+                    return load_keychain_api_key();
                 }
-                Err(error) => log::warn!("Failed to migrate API key to Keychain: {}", error),
-            }
-        }
+                // Migrate a legacy plaintext key only when the provider actually needs it.
+                if let Err(error) = self.migrate_plaintext_api_key() {
+                    log::warn!("Could not migrate the saved API key: {error}");
+                }
+                Ok(Some(self.remote.api_key.clone()))
+            })
+            .as_ref()
+            .map(|value| value.as_deref().unwrap_or_default())
+            .map_err(|error| AppError::Agent(format!("Could not read the saved API key: {error}")))
     }
 
-    config
+    fn migrate_plaintext_api_key(&self) -> Result<(), String> {
+        let _guard = CONFIG_WRITE
+            .lock()
+            .map_err(|_| "AI configuration lock failed")?;
+        let mut stored = read_ai_config();
+        if stored.remote.api_key == self.remote.api_key {
+            save_keychain_api_key(&stored.remote.api_key)?;
+            stored.remote.api_key.clear();
+            write_config_file(&stored).map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+pub fn ai_api_key_is_saved() -> Result<bool, String> {
+    crate::secrets::has_secret(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
 }
 
 /// Save AI configuration to disk.
 pub fn save_ai_config(config: &AiConfig) -> Result<(), AppError> {
     validate_ai_config(config)?;
+    let _guard = CONFIG_WRITE
+        .lock()
+        .map_err(|_| AppError::Agent("AI configuration lock failed".into()))?;
     let mut disk_config = config.clone();
+    if config.remote.api_key == REDACTED_API_KEY {
+        disk_config.remote.api_key = read_ai_config().remote.api_key;
+        return write_config_file(&disk_config);
+    }
     match save_keychain_api_key(&config.remote.api_key) {
         Ok(()) => disk_config.remote.api_key.clear(),
+        #[cfg(not(target_os = "linux"))]
+        Err(error) => {
+            return Err(AppError::Agent(format!(
+                "Could not save the API key: {error}"
+            )))
+        }
         // Headless Linux without a Secret Service: keep the key in the 0600 config file.
+        #[cfg(target_os = "linux")]
         Err(error) => log::warn!(
             "Credential store unavailable, API key kept in local config file: {}",
             error

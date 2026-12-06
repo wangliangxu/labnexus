@@ -244,6 +244,13 @@ impl ToolRegistry {
             Ok(config) => config,
             Err(error) => return vec![error],
         };
+        self.refresh_external_tools_from(config).await
+    }
+
+    pub(crate) async fn refresh_external_tools_from(
+        &self,
+        config: super::external::ExternalMcpConfigFile,
+    ) -> Vec<String> {
         let mut discovered = HashMap::new();
         let existing_clients = self
             .external_clients
