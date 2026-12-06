@@ -76,14 +76,10 @@ interface UseJupyterReturn {
 export function useJupyter(): UseJupyterReturn {
   const localStartPending = useRef(false);
   const remoteStartPending = useRef(false);
-  const [servers, setServers] = useState<ServerConnection[]>([]);
+  const [servers, setServers] = useState(() => toDisconnectedConnections(loadSavedServers()));
   const [activeServerId, setActiveServerId] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setServers(toDisconnectedConnections(loadSavedServers()));
-  }, []);
 
   // Listen for connection status events from the Rust backend
   useEffect(() => {
@@ -130,7 +126,7 @@ export function useJupyter(): UseJupyterReturn {
   }, []);
 
   const connect = useCallback(
-    async (config: JupyterServerConfig) => {
+    async (config: JupyterServerConfig, activate = false) => {
       setIsConnecting(true);
       setError(null);
       try {
@@ -149,10 +145,10 @@ export function useJupyter(): UseJupyterReturn {
           }
           return [...prev, connection];
         });
-        // Set as active if first connection
-        if (!activeServerId) {
-          setActiveServerId(config.id);
+        if (activate) {
+          await jupyterSetActive(connection.config.id);
         }
+        setActiveServerId((current) => activate ? connection.config.id : current ?? connection.config.id);
       } catch (e: unknown) {
         const rawMsg =
           typeof e === 'object' && e !== null && 'message' in e
@@ -165,7 +161,7 @@ export function useJupyter(): UseJupyterReturn {
         setIsConnecting(false);
       }
     },
-    [activeServerId]
+    []
   );
 
   const connectHub = useCallback(
@@ -326,8 +322,7 @@ export function useJupyter(): UseJupyterReturn {
         await startRemote(savedServer.config.remote_launch, savedServer.config.name, serverId);
         return;
       }
-      await connect(savedServer.config);
-      setActiveServerId(serverId);
+      await connect(savedServer.config, true);
     },
     [connect, servers, startLocal, startRemote]
   );

@@ -6,7 +6,7 @@ import { localizeStatus, t, useLocale } from './i18n';
 
 import { LocalJupyterPanel } from './components/explorer/LocalJupyterPanel';
 import { LOCAL_JUPYTER_SERVER_ID, type ContentItem, type JupyterServerConfig } from './types/jupyter';
-import { lazy, Suspense, useState, useMemo, useRef, useCallback, useEffect, type SetStateAction } from 'react';
+import { lazy, Suspense, useState, useMemo, useRef, useCallback, useEffect, useLayoutEffect, type SetStateAction } from 'react';
 import {
   Plus,
   Plug,
@@ -56,6 +56,7 @@ import {
   storeWorkspaceContextSnapshot,
 } from './workspaceContextSnapshot';
 import { useJupyter } from './hooks/useJupyter';
+import { createFileTab, loadNotebookTabSession, saveNotebookTabSession } from './notebookTabSession';
 import { jupyterCreateTerminal } from './services/tauriIpc';
 import { resolveServerSelectionViewMode, type ViewMode } from './appViewMode';
 import {
@@ -102,8 +103,15 @@ function App() {
     }
   }, [activeServerId]);
   const connectedServerIdsRef = useRef<Set<string>>(new Set());
-  const [tabs, setTabs] = useState<TabItem[]>([]);
-  const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  const [notebookSession] = useState(() => loadNotebookTabSession(
+    new Set([LOCAL_JUPYTER_SERVER_ID, ...servers.map(({ config }) => config.id)])
+  ));
+  const [tabs, setTabs] = useState<TabItem[]>(notebookSession.tabs);
+  const [activeTabId, setActiveTabId] = useState(notebookSession.activeTabId);
+  const waitingForNotebookServers = useRef(
+    new Set<string>(notebookSession.tabs.map((tab) => tab.data.serverId))
+  );
+  const startedNotebookRestore = useRef(false);
   const [isAgentOpen, setIsAgentOpen] = useState<boolean>(false);
   const [agentWidth, setAgentWidth] = useState<number>(() => {
     const saved = Number(localStorage.getItem('labnexus:agent-width'));
@@ -159,6 +167,36 @@ function App() {
     [servers]
   );
   connectedServerIdsRef.current = connectedServerIds;
+  useLayoutEffect(() => {
+    saveNotebookTabSession(tabs, activeTabId);
+  }, [tabs, activeTabId]);
+
+  useEffect(() => {
+    // Once mounted, an editor keeps its in-memory state across disconnects.
+    for (const serverId of connectedServerIds) {
+      waitingForNotebookServers.current.delete(serverId);
+    }
+  }, [connectedServerIds]);
+
+  useEffect(() => {
+    if (startedNotebookRestore.current || notebookSession.tabs.length === 0) return;
+    startedNotebookRestore.current = true;
+    const focusedServerId = notebookSession.tabs
+      .find((tab) => tab.id === notebookSession.activeTabId)?.data.serverId;
+    const serverIds = new Set(waitingForNotebookServers.current);
+    // Reconnect to the focused notebook's server last so the explorer follows it.
+    if (focusedServerId) {
+      serverIds.delete(focusedServerId);
+      serverIds.add(focusedServerId);
+    }
+    setViewMode('explore');
+    void (async () => {
+      for (const serverId of serverIds) {
+        await reconnect(serverId);
+      }
+    })();
+  }, [notebookSession, reconnect]);
+
   const activeTab = useMemo(
     () => tabs.find((tab) => tab.id === activeTabId) ?? null,
     [activeTabId, tabs]
@@ -293,25 +331,9 @@ function App() {
 
   // Open notebook or file in a tab
   const handleFileOpen = (path: string, type: string, boundServerId = activeServerId || undefined) => {
-    const title = path.split('/').pop() || path;
-    const tabId = boundServerId ? `${boundServerId}:${path}` : path;
-    const isNotebook = type === 'notebook' || path.toLowerCase().endsWith('.ipynb');
-
-    setTabs((prev) => {
-      if (prev.some((t) => t.id === tabId)) return prev;
-      return [
-        ...prev,
-        {
-          id: tabId,
-          type: isNotebook ? 'notebook' : 'file',
-          title,
-          isDirty: false,
-          icon: isNotebook ? '📓' : '📄',
-          data: { path, serverId: boundServerId },
-        },
-      ];
-    });
-    setActiveTabId(tabId);
+    const tab = createFileTab(path, type, boundServerId);
+    setTabs((prev) => prev.some((existing) => existing.id === tab.id) ? prev : [...prev, tab]);
+    setActiveTabId(tab.id);
   };
 
   const handleNotebookSavedAs = (notebook: ContentItem, serverId?: string) => {
@@ -796,6 +818,8 @@ function App() {
                 tabs.map((tab) => {
                   const isCurrent = tab.id === activeTabId;
                   const tabServerId = tab.data?.serverId || activeServerId || undefined;
+                  const waitingForServer = tab.type === 'notebook' && tabServerId &&
+                    waitingForNotebookServers.current.has(tabServerId) && !connectedServerIds.has(tabServerId);
                   return (
                     <div
                       key={tab.id}
@@ -803,7 +827,16 @@ function App() {
                       style={{ display: isCurrent ? 'flex' : 'none' }}
                     >
                       <Suspense fallback={<ViewFallback />}>
-                      {tab.type === 'notebook' ? (
+                      {waitingForServer ? (
+                        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm">
+                          <span>{t(isConnecting ? 'Connecting...' : 'No server connected')}</span>
+                          {!isConnecting && (
+                            <button type="button" className="btn btn-sm btn-ghost" onClick={() => void reconnect(tabServerId)}>
+                              {t('Reconnect')}
+                            </button>
+                          )}
+                        </div>
+                      ) : tab.type === 'notebook' ? (
                         <NotebookEditor
                           key={JSON.stringify([tabServerId, tab.data.path])}
                           path={tab.data.path}
