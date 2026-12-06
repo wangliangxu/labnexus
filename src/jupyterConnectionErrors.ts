@@ -3,6 +3,12 @@ export interface JupyterConnectionErrorRecovery {
   restartUrl?: string;
 }
 
+export function isJupyterServerConnectionError(error: unknown, message: string): boolean {
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+  return code === 'NOT_CONNECTED' || code === 'SERVER_NOT_FOUND' ||
+    code === 'JUPYTER_CONNECTION' || getJupyterConnectionErrorRecovery(message).canReconnect;
+}
+
 export function normalizeJupyterConnectionErrorMessage(error: string): string {
   const apiPayloadMatch = error.match(/Jupyter API error:\s*\d+\s*—\s*(.+)$/);
   if (!apiPayloadMatch) return error;

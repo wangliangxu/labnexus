@@ -13,6 +13,8 @@ import {
   jupyterSaveNotebookAs,
 } from '../../services/tauriIpc';
 import { resolveNotebookKernel } from './resolveNotebookKernel';
+import { isJupyterServerConnectionError, normalizeJupyterConnectionErrorMessage } from '../../jupyterConnectionErrors';
+import { readableError } from '../../utils/agentError';
 import { useKernel } from '../../hooks/useKernel';
 import { NotebookToolbar } from './NotebookToolbar';
 import {
@@ -323,7 +325,11 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
         void startSession(match.name);
       }
     }).catch(error => {
-      if (active) setLookupError(String(error));
+      if (!active) return;
+      const message = readableError(error);
+      setLookupError(isJupyterServerConnectionError(error, message)
+        ? t('Reconnect to the Jupyter server, then connect the Notebook kernel again.')
+        : normalizeJupyterConnectionErrorMessage(message));
     });
     return () => { active = false; };
   }, [lookup, path, serverId, startSession]);

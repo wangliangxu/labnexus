@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-import { getJupyterConnectionErrorRecovery } from '../../jupyterConnectionErrors.ts';
+import * as jupyterConnectionErrors from '../../jupyterConnectionErrors.ts';
 import { readableError } from '../../utils/agentError.ts';
 
 // Exercise the real hook's message listener without a browser or Tauri runtime.
@@ -13,10 +13,11 @@ const listeners = new Map();
 const requests = [];
 const kernelActions = [];
 let restartError;
+let createSessionError;
 const counts = new Map();
 const outputs = [];
 const completed = [];
-const session = { id: 'session', kernel: { id: 'kernel' } };
+const session = { id: 'session', kernel: { id: 'kernel', name: 'python3' } };
 const state = [session, 'idle', false, true, null];
 let stateIndex = 0;
 const react = {
@@ -31,7 +32,7 @@ const react = {
 const dependencies = {
   react,
   '../i18n': { t: (message) => message, localizeStatus: (status) => status },
-  '../jupyterConnectionErrors': { getJupyterConnectionErrorRecovery },
+  '../jupyterConnectionErrors': jupyterConnectionErrors,
   '../utils/agentError': { readableError },
   '@tauri-apps/api/event': {
     listen: async (name, listener) => {
@@ -40,6 +41,10 @@ const dependencies = {
     },
   },
   '../services/tauriIpc': {
+    jupyterCreateSession: async () => {
+      if (createSessionError) throw createSessionError;
+      return session;
+    },
     jupyterSendKernelMsg: async (_kernelId, request) => { requests.push(request); },
     jupyterRestartKernel: async () => {
       kernelActions.push('restart');
@@ -143,3 +148,18 @@ restartError = { code: 'JUPYTER_API', message: 'Jupyter API error: 500 — Resta
 await renderKernel().restart();
 assert.equal(renderKernel().error, restartError.message, 'other restart failures show the backend message');
 console.log('useKernel restart regression tests passed');
+
+createSessionError = { code: 'SERVER_NOT_FOUND', message: 'Server not found: test' };
+assert.equal(await renderKernel().startSession('python3'), false);
+assert.equal(renderKernel().error, 'Reconnect to the Jupyter server, then connect the Notebook kernel again.');
+assert.equal(renderKernel().status, 'disconnected', 'reconnect stays available after a server connection failure');
+
+createSessionError = undefined;
+assert.equal(await renderKernel().startSession('python3'), true);
+assert.equal(renderKernel().error, null);
+assert.equal(renderKernel().isReady, true);
+
+createSessionError = { code: 'JUPYTER_API', message: 'Jupyter API error: 403 — {"message":"Permission denied"}' };
+assert.equal(await renderKernel().startSession('python3'), false);
+assert.equal(renderKernel().error, 'Permission denied');
+console.log('useKernel reconnect regression tests passed');

@@ -5,7 +5,7 @@ import { t, localizeStatus } from '../i18n';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { getJupyterConnectionErrorRecovery } from '../jupyterConnectionErrors';
+import { isJupyterServerConnectionError, normalizeJupyterConnectionErrorMessage } from '../jupyterConnectionErrors';
 import { readableError } from '../utils/agentError';
 import type {
   KernelInfo,
@@ -264,10 +264,13 @@ export function useKernel({
       return true;
     } catch (e: unknown) {
       console.error('[useKernel] startSession error:', e);
-      const msg = e instanceof Error ? e.message : String(e);
-      setError(msg);
+      const message = readableError(e);
+      const serverConnectionFailed = isJupyterServerConnectionError(e, message);
+      setError(serverConnectionFailed
+        ? t('Reconnect to the Jupyter server, then connect the Notebook kernel again.')
+        : normalizeJupyterConnectionErrorMessage(message));
       setIsWsConnected(false);
-      setStatus(createdSession ? 'disconnected' : 'dead');
+      setStatus(createdSession || serverConnectionFailed ? 'disconnected' : 'dead');
       return false;
     } finally {
       setIsConnecting(false);
@@ -397,9 +400,7 @@ export function useKernel({
     } catch (e: unknown) {
       const message = readableError(e);
       const code = e && typeof e === 'object' && 'code' in e ? e.code : undefined;
-      const needsReconnect = code === 'NOT_CONNECTED' || code === 'SERVER_NOT_FOUND' ||
-        code === 'JUPYTER_CONNECTION' || code === 'WEBSOCKET' ||
-        getJupyterConnectionErrorRecovery(message).canReconnect;
+      const needsReconnect = code === 'WEBSOCKET' || isJupyterServerConnectionError(e, message);
       setError(needsReconnect ? reconnectMessage : message);
       setIsWsConnected(false);
       setStatus('disconnected');
