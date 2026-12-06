@@ -5,6 +5,8 @@ import { t, localizeStatus } from '../i18n';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { getJupyterConnectionErrorRecovery } from '../jupyterConnectionErrors';
+import { readableError } from '../utils/agentError';
 import type {
   KernelInfo,
   SessionInfo,
@@ -375,8 +377,10 @@ export function useKernel({
   }, [kernelId, serverId]);
 
   const restart = useCallback(async () => {
-    if (!kernelId) {
-      setError(t('No kernel'));
+    if (isConnecting) return;
+    const reconnectMessage = t('Please reconnect before restarting the kernel.');
+    if (!kernelId || !isWsConnected) {
+      setError(reconnectMessage);
       return;
     }
     try {
@@ -391,14 +395,18 @@ export function useKernel({
       setIsWsConnected(true);
       setStatus('idle');
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : String(e);
-      setError(msg);
+      const message = readableError(e);
+      const code = e && typeof e === 'object' && 'code' in e ? e.code : undefined;
+      const needsReconnect = code === 'NOT_CONNECTED' || code === 'SERVER_NOT_FOUND' ||
+        code === 'JUPYTER_CONNECTION' || code === 'WEBSOCKET' ||
+        getJupyterConnectionErrorRecovery(message).canReconnect;
+      setError(needsReconnect ? reconnectMessage : message);
       setIsWsConnected(false);
       setStatus('disconnected');
     } finally {
       setIsConnecting(false);
     }
-  }, [kernelId, serverId, clearPendingExecutions]);
+  }, [kernelId, serverId, isConnecting, isWsConnected, clearPendingExecutions]);
 
   // Clean up on unmount
   useEffect(() => {

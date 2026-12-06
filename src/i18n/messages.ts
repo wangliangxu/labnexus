@@ -154,6 +154,7 @@ export const zhCN = {
   'Run': '运行',
   'Interrupt Kernel': '中断内核',
   'Restart Kernel': '重启内核',
+  'Please reconnect before restarting the kernel.': '请先重新连接，再重启内核。',
   'Run All Cells': '运行所有单元格',
   'Run All': '全部运行',
   'Loading Notebook': '正在加载 Notebook',

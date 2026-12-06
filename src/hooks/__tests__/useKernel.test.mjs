@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import { getJupyterConnectionErrorRecovery } from '../../jupyterConnectionErrors.ts';
+import { readableError } from '../../utils/agentError.ts';
 
 // Exercise the real hook's message listener without a browser or Tauri runtime.
 const source = readFileSync(new URL('../useKernel.ts', import.meta.url), 'utf8');
@@ -9,6 +11,8 @@ const compiled = ts.transpileModule(source, {
 }).outputText;
 const listeners = new Map();
 const requests = [];
+const kernelActions = [];
+let restartError;
 const counts = new Map();
 const outputs = [];
 const completed = [];
@@ -27,6 +31,8 @@ const react = {
 const dependencies = {
   react,
   '../i18n': { t: (message) => message, localizeStatus: (status) => status },
+  '../jupyterConnectionErrors': { getJupyterConnectionErrorRecovery },
+  '../utils/agentError': { readableError },
   '@tauri-apps/api/event': {
     listen: async (name, listener) => {
       listeners.set(name, listener);
@@ -35,6 +41,11 @@ const dependencies = {
   },
   '../services/tauriIpc': {
     jupyterSendKernelMsg: async (_kernelId, request) => { requests.push(request); },
+    jupyterRestartKernel: async () => {
+      kernelActions.push('restart');
+      if (restartError) throw restartError;
+    },
+    jupyterConnectKernelWs: async () => { kernelActions.push('connect'); },
     subscribeKernelMessages: (kernelId, handler) => {
       listeners.set('kernel:msg', (event) => {
         if (event.payload.kernel_id === kernelId) handler(event.payload);
@@ -48,7 +59,7 @@ new Function('require', 'exports', compiled)((name) => {
   assert.ok(name in dependencies, `Unexpected dependency: ${name}`);
   return dependencies[name];
 }, exports);
-const kernel = exports.useKernel({
+const props = {
   notebookPath: 'test.ipynb',
   onCellExecutionCount: (cellId, count) => { counts.set(cellId, count); },
   onCellOutput: (cellId, output) => { outputs.push({ cellId, output }); },
@@ -56,7 +67,12 @@ const kernel = exports.useKernel({
     if (count !== undefined) counts.set(cellId, count);
     completed.push({ cellId, hadError });
   },
-});
+};
+function renderKernel() {
+  stateIndex = 0;
+  return exports.useKernel(props);
+}
+const kernel = renderKernel();
 function emit(request, msgType, content, options = {}) {
   listeners.get('kernel:msg')({
     payload: {
@@ -106,3 +122,24 @@ assert.equal(counts.get('queued-a'), 8, 'unrelated, agent and invalid counts are
 emit(first, 'execute_input', { execution_count: 0 });
 assert.equal(counts.get('queued-a'), 0, 'zero is a valid numeric execution count');
 console.log('useKernel execution count regression tests passed');
+
+const reconnectMessage = 'Please reconnect before restarting the kernel.';
+listeners.get('kernel:status')({ payload: { kernel_id: 'kernel', status: 'disconnected' } });
+await renderKernel().restart();
+assert.deepEqual(kernelActions, [], 'disconnected kernels skip the restart request');
+assert.equal(renderKernel().error, reconnectMessage);
+
+listeners.get('kernel:status')({ payload: { kernel_id: 'kernel', status: 'connected' } });
+await renderKernel().restart();
+assert.deepEqual(kernelActions, ['restart', 'connect']);
+assert.equal(renderKernel().error, null);
+
+restartError = { code: 'SERVER_NOT_FOUND', message: 'Server not found: test' };
+await renderKernel().restart();
+assert.equal(renderKernel().error, reconnectMessage, 'the server can disconnect before the WebSocket closes');
+
+listeners.get('kernel:status')({ payload: { kernel_id: 'kernel', status: 'connected' } });
+restartError = { code: 'JUPYTER_API', message: 'Jupyter API error: 500 — Restart failed' };
+await renderKernel().restart();
+assert.equal(renderKernel().error, restartError.message, 'other restart failures show the backend message');
+console.log('useKernel restart regression tests passed');

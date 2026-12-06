@@ -1253,7 +1253,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
         </div>
       )}
       {kernel.error && (
-        <div className="px-3.5 py-2 border-b border-nb-error-border bg-nb-error text-nb-error-text text-xs">
+        <div role="alert" className="px-3.5 py-2 border-b border-nb-error-border bg-nb-error text-nb-error-text text-xs">
           {kernel.error}
         </div>
       )}
