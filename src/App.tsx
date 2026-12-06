@@ -108,9 +108,6 @@ function App() {
   ));
   const [tabs, setTabs] = useState<TabItem[]>(notebookSession.tabs);
   const [activeTabId, setActiveTabId] = useState(notebookSession.activeTabId);
-  const waitingForNotebookServers = useRef(
-    new Set<string>(notebookSession.tabs.map((tab) => tab.data.serverId))
-  );
   const startedNotebookRestore = useRef(false);
   const [isAgentOpen, setIsAgentOpen] = useState<boolean>(false);
   const [agentWidth, setAgentWidth] = useState<number>(() => {
@@ -172,18 +169,11 @@ function App() {
   }, [tabs, activeTabId]);
 
   useEffect(() => {
-    // Once mounted, an editor keeps its in-memory state across disconnects.
-    for (const serverId of connectedServerIds) {
-      waitingForNotebookServers.current.delete(serverId);
-    }
-  }, [connectedServerIds]);
-
-  useEffect(() => {
     if (startedNotebookRestore.current || notebookSession.tabs.length === 0) return;
     startedNotebookRestore.current = true;
     const focusedServerId = notebookSession.tabs
       .find((tab) => tab.id === notebookSession.activeTabId)?.data.serverId;
-    const serverIds = new Set(waitingForNotebookServers.current);
+    const serverIds = new Set<string>(notebookSession.tabs.map((tab) => tab.data.serverId));
     // Reconnect to the focused notebook's server last so the explorer follows it.
     if (focusedServerId) {
       serverIds.delete(focusedServerId);
@@ -818,8 +808,7 @@ function App() {
                 tabs.map((tab) => {
                   const isCurrent = tab.id === activeTabId;
                   const tabServerId = tab.data?.serverId || activeServerId || undefined;
-                  const waitingForServer = tab.type === 'notebook' && tabServerId &&
-                    waitingForNotebookServers.current.has(tabServerId) && !connectedServerIds.has(tabServerId);
+                  const tabServer = servers.find((server) => server.config.id === tabServerId);
                   return (
                     <div
                       key={tab.id}
@@ -827,20 +816,16 @@ function App() {
                       style={{ display: isCurrent ? 'flex' : 'none' }}
                     >
                       <Suspense fallback={<ViewFallback />}>
-                      {waitingForServer ? (
-                        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm">
-                          <span>{t(isConnecting ? 'Connecting...' : 'No server connected')}</span>
-                          {!isConnecting && (
-                            <button type="button" className="btn btn-sm btn-ghost" onClick={() => void reconnect(tabServerId)}>
-                              {t('Reconnect')}
-                            </button>
-                          )}
-                        </div>
-                      ) : tab.type === 'notebook' ? (
+                      {tab.type === 'notebook' ? (
                         <NotebookEditor
                           key={JSON.stringify([tabServerId, tab.data.path])}
                           path={tab.data.path}
                           serverId={tabServerId}
+                          serverConnection={tabServer}
+                          isServerConnecting={isConnecting}
+                          onReconnectServer={tabServerId && (tabServer || tabServerId === LOCAL_JUPYTER_SERVER_ID)
+                            ? () => { void reconnect(tabServerId); }
+                            : undefined}
                           isActiveTab={isCurrent}
                           onClose={() => handleCloseTab(tab.id)}
                           onDirtyChange={(dirty) => handleTabDirtyChange(tab.id, dirty)}

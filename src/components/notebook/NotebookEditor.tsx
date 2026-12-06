@@ -3,7 +3,7 @@ import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useR
 import { listen } from '@tauri-apps/api/event';
 import { EditorView } from '@codemirror/view';
 import { Loader2, AlertTriangle, FileCode, GripVertical } from 'lucide-react';
-import type { Cell, CellType, CellOutput, ContentItem, KernelSpec, NotebookMetadata } from '../../types/jupyter';
+import type { Cell, CellType, CellOutput, ContentItem, KernelSpec, NotebookMetadata, ServerConnection } from '../../types/jupyter';
 import type { AgentChatContext } from '../../types/agent';
 import {
   agentCompleteNotebookAction,
@@ -73,6 +73,9 @@ const nbBtnPrimary =
 interface NotebookEditorProps {
   path: string;
   serverId?: string;
+  serverConnection?: ServerConnection;
+  isServerConnecting: boolean;
+  onReconnectServer?: () => void;
   isActiveTab?: boolean;
   onClose?: () => void;
   onDirtyChange?: (isDirty: boolean) => void;
@@ -104,6 +107,9 @@ interface AgentNotebookActionEvent {
 export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   path,
   serverId,
+  serverConnection,
+  isServerConnecting,
+  onReconnectServer,
   isActiveTab = true,
   onDirtyChange,
   onSavedAs,
@@ -130,12 +136,14 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   const [saveAsPath, setSaveAsPath] = useState('');
   const [saveAsError, setSaveAsError] = useState('');
   const [lookupError, setLookupError] = useState('');
-  const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isDirty, setIsDirty] = useState<boolean>(false);
   const [notebookZoom, setNotebookZoom] = useState(DEFAULT_NOTEBOOK_ZOOM);
   const notebookRef = useRef<HTMLDivElement>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const isServerConnected = serverConnection?.status === 'connected';
+  const hasLoadedNotebook = lookup !== null && lookup.path === path && lookup.serverId === serverId;
   const [activeCellIndex, setActiveCellIndex] = useState<number>(0);
   const [executingCellIds, setExecutingCellIds] = useState<string[]>([]);
   const [runCurrentCellShortcut, setRunCurrentCellShortcut] = useState(
@@ -450,11 +458,11 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     extractCellLastError,
   ]);
 
-  // Load Notebook content
+  // Retry an unopened notebook when its server becomes available. Keep loaded edits in memory.
   useEffect(() => {
+    if (!isServerConnected || hasLoadedNotebook) return;
     let isMounted = true;
     const loadNotebook = async () => {
-      setIsLoading(true);
       setLoadError(null);
       try {
         const item = await jupyterGetContent(path, serverId);
@@ -489,11 +497,13 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
         setLookup({ path, serverId, metadata });
       } catch (e: unknown) {
         if (isMounted) {
-          const msg = e instanceof Error ? e.message : String(e);
-          setLoadError(msg);
+          const message = readableError(e);
+          setLoadError(isJupyterServerConnectionError(e, message)
+            ? t('Could not reach the Jupyter server. Check the connection and retry.')
+            : message && message !== '[object Object]'
+              ? normalizeJupyterConnectionErrorMessage(message)
+              : t('An unknown error occurred'));
         }
-      } finally {
-        if (isMounted) setIsLoading(false);
       }
     };
 
@@ -501,7 +511,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [path, serverId, setCellsSnapshot]);
+  }, [path, serverId, isServerConnected, hasLoadedNotebook, loadAttempt, setCellsSnapshot]);
 
   // Save Notebook
   const saveNotebook = useCallback(async (kernelToSave?: KernelSpec, copyPath?: string) => {
@@ -650,6 +660,9 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
         if (payload.notebook_path !== path || payload.server_id !== serverId) return;
 
         try {
+          if (!hasLoadedNotebook) {
+            throw new Error(`Notebook '${path}' has not loaded yet.`);
+          }
           if (payload.action === 'save') {
             await handleSave();
             await agentCompleteNotebookAction(
@@ -833,7 +846,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     return () => {
       unlisten.then((fn) => fn());
     };
-  }, [activeCellIndex, flushSourceCommits, handleSave, path, serverId, setCellsSnapshot, updateCellsSnapshot]);
+  }, [activeCellIndex, flushSourceCommits, handleSave, hasLoadedNotebook, path, serverId, setCellsSnapshot, updateCellsSnapshot]);
 
   // Notebook save shortcuts apply only to the active tab.
   useEffect(() => {
@@ -842,13 +855,13 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== 's') return;
       e.preventDefault();
       if (e.repeat || saveAsDialogRef.current?.open ||
-          isLoading || loadError || savingRef.current) return;
+          !hasLoadedNotebook || savingRef.current) return;
       if (e.shiftKey) openSaveAs();
       else void handleSave().catch(() => {});
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleSave, isActiveTab, isLoading, loadError, openSaveAs]);
+  }, [handleSave, hasLoadedNotebook, isActiveTab, openSaveAs]);
 
   const adjustNotebookZoom = useCallback((action: NotebookZoomAction) => {
     setNotebookZoom((current) => {
@@ -882,7 +895,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
       stopListening();
       window.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [adjustNotebookZoom, applyPinchZoom, isActiveTab, isLoading, loadError]);
+  }, [adjustNotebookZoom, applyPinchZoom, hasLoadedNotebook, isActiveTab]);
 
   useEffect(() => {
     if (!isActiveTab) return;
@@ -1129,7 +1142,30 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     setIsDirty(true);
   }, [updateCellsSnapshot]);
 
-  if (isLoading) {
+  if (!hasLoadedNotebook && !isServerConnected) {
+    const waiting = isServerConnecting || serverConnection?.status === 'connecting' ||
+      serverConnection?.status === 'reconnecting';
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-nb-shell text-nb-text-secondary text-sm">
+        {waiting && <Loader2 size={30} className="animate-spin" />}
+        <span role="status">{t(waiting
+          ? 'Waiting for Jupyter server connection to open this Notebook…'
+          : 'Connect to the Jupyter server to open this Notebook.')}</span>
+        {!waiting && serverConnection?.error_message && (
+          <p role="alert" className="m-0 max-w-[620px] px-3 text-center text-nb-error-text">
+            {normalizeJupyterConnectionErrorMessage(serverConnection.error_message)}
+          </p>
+        )}
+        {!waiting && onReconnectServer && (
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onReconnectServer}>
+            {t('Reconnect')}
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  if (!hasLoadedNotebook && !loadError) {
     return (
       <div className="flex flex-1 items-center justify-center flex-col gap-3 bg-nb-shell text-nb-text-secondary text-[13px]">
         <Loader2 size={30} className="animate-spin" />
@@ -1138,16 +1174,19 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     );
   }
 
-  if (loadError) {
+  if (!hasLoadedNotebook && loadError) {
     return (
       <div className="flex flex-1 items-center justify-center flex-col gap-3 bg-nb-shell text-nb-error-text text-[13px]">
         <AlertTriangle size={44} />
         <div className="max-w-[620px] text-center">
           <h3 className="mb-2 text-nb-text">{t('Failed to Load Notebook')}</h3>
-          <p className="m-0 py-2.5 px-3 border border-nb-error-border bg-nb-cell text-nb-error-text font-mono text-xs text-left">
+          <p role="alert" className="m-0 py-2.5 px-3 border border-nb-error-border bg-nb-cell text-nb-error-text font-mono text-xs text-left">
             {loadError}
           </p>
         </div>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>
+          {t('Retry')}
+        </button>
       </div>
     );
   }
