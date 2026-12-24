@@ -91,10 +91,16 @@ export function WorkbenchLayout({
     }
   };
 
-  const handleTitlebarPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+  const handleTitlebarMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
     if (event.button !== 0 || !isTauri()) return;
     if ((event.target as HTMLElement).closest('[data-no-drag]')) return;
-    void getCurrentWindow().startDragging();
+    // Native dragging can consume mouseup, so detect double clicks on mousedown.
+    const appWindow = getCurrentWindow();
+    if (event.detail > 0 && event.detail % 2 === 0) {
+      void appWindow.toggleMaximize();
+    } else {
+      void appWindow.startDragging();
+    }
   };
 
   return (
@@ -108,7 +114,7 @@ export function WorkbenchLayout({
       {/* Title Bar */}
       <div
         className="workbench__titlebar"
-        onPointerDown={handleTitlebarPointerDown}
+        onMouseDown={handleTitlebarMouseDown}
       >
         <div className="titlebar__left">
           <button
