@@ -133,6 +133,7 @@ pub async fn launch(installation: &LocalInstallation) -> Result<LocalServer, App
         token: Some(token.clone()),
         proxy: None,
         remote_launch: None,
+        colab: None,
     };
     let app_class = if installation.name == "Jupyter Notebook" {
         "NotebookApp"
@@ -344,6 +345,7 @@ mod tests {
                     token: None,
                     proxy: None,
                     remote_launch: None,
+                    colab: None,
                 },
             });
             manager.stop().await.unwrap();

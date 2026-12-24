@@ -14,7 +14,7 @@ use tokio::sync::{mpsc, RwLock};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::handshake::client::Request;
-use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
+use tokio_tungstenite::tungstenite::http::header::{HeaderName, AUTHORIZATION};
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::protocol::Message;
 use tokio_tungstenite::MaybeTlsStream;
@@ -94,6 +94,7 @@ impl KernelWsManager {
         &self,
         app: AppHandle,
         config: &JupyterServerConfig,
+        extra_headers: &[(String, String)],
         kernel_id: &str,
         ws_url: &str,
         on_message: Channel<serde_json::Value>,
@@ -111,7 +112,7 @@ impl KernelWsManager {
             .map_err(|e| AppError::JupyterConnection(format!("Invalid WebSocket URL: {}", e)))?;
 
         // Connect WebSocket (with optional SOCKS5 proxy support)
-        let ws_stream = connect_ws_stream(&url, config).await?;
+        let ws_stream = connect_ws_stream(&url, config, extra_headers).await?;
         log::info!("[KernelWS] WebSocket connected for kernel {}", kernel_id);
 
         let (mut write_half, mut read_half) = futures_util::StreamExt::split(ws_stream);
@@ -513,6 +514,7 @@ fn parse_jupyter_binary_msg(bin: &[u8]) -> Option<serde_json::Value> {
 pub(crate) async fn connect_ws_stream(
     url: &Url,
     config: &JupyterServerConfig,
+    extra_headers: &[(String, String)],
 ) -> Result<tokio_tungstenite::WebSocketStream<MaybeTlsStream<TcpStream>>, AppError> {
     if let Some(proxy) = &config.proxy {
         match proxy.proxy_type {
@@ -602,7 +604,7 @@ pub(crate) async fn connect_ws_stream(
                         target_host
                     );
                     let stream = MaybeTlsStream::NativeTls(tls_stream);
-                    let request = build_ws_client_request(url, config)?;
+                    let request = build_ws_client_request(url, config, extra_headers)?;
 
                     let (ws_stream, _) = timeout(
                         WS_CONNECT_TIMEOUT,
@@ -626,7 +628,7 @@ pub(crate) async fn connect_ws_stream(
                     Ok(ws_stream)
                 } else {
                     let stream = MaybeTlsStream::Plain(tcp_stream);
-                    let request = build_ws_client_request(url, config)?;
+                    let request = build_ws_client_request(url, config, extra_headers)?;
 
                     let (ws_stream, _) = timeout(
                         WS_CONNECT_TIMEOUT,
@@ -650,7 +652,7 @@ pub(crate) async fn connect_ws_stream(
             ProxyType::Ssh => Err(AppError::Proxy("SSH tunnel is unavailable".into())),
             ProxyType::Http | ProxyType::Https => {
                 // For HTTP/HTTPS proxies or direct, fallback to default connect_async
-                let request = build_ws_client_request(url, config)?;
+                let request = build_ws_client_request(url, config, extra_headers)?;
                 let (ws_stream, _) = timeout(
                     WS_CONNECT_TIMEOUT,
                     tokio_tungstenite::connect_async(request),
@@ -668,7 +670,7 @@ pub(crate) async fn connect_ws_stream(
         }
     } else {
         // Direct connection (connect_async handles TLS automatically for wss://)
-        let request = build_ws_client_request(url, config)?;
+        let request = build_ws_client_request(url, config, extra_headers)?;
         let (ws_stream, _) = timeout(
             WS_CONNECT_TIMEOUT,
             tokio_tungstenite::connect_async(request),
@@ -685,7 +687,11 @@ pub(crate) async fn connect_ws_stream(
     }
 }
 
-fn build_ws_client_request(url: &Url, config: &JupyterServerConfig) -> Result<Request, AppError> {
+fn build_ws_client_request(
+    url: &Url,
+    config: &JupyterServerConfig,
+    extra_headers: &[(String, String)],
+) -> Result<Request, AppError> {
     let mut request = url
         .as_str()
         .into_client_request()
@@ -695,6 +701,16 @@ fn build_ws_client_request(url: &Url, config: &JupyterServerConfig) -> Result<Re
         let auth_value = HeaderValue::from_str(&format!("token {}", token))
             .map_err(|e| AppError::WebSocket(format!("Invalid WebSocket auth header: {}", e)))?;
         request.headers_mut().insert(AUTHORIZATION, auth_value);
+    }
+
+    for (name, value) in extra_headers {
+        let header_name = HeaderName::from_bytes(name.as_bytes()).map_err(|e| {
+            AppError::WebSocket(format!("Invalid WebSocket header name '{name}': {e}"))
+        })?;
+        let header_value = HeaderValue::from_str(value).map_err(|e| {
+            AppError::WebSocket(format!("Invalid WebSocket header value for '{name}': {e}"))
+        })?;
+        request.headers_mut().insert(header_name, header_value);
     }
 
     Ok(request)
@@ -730,9 +746,10 @@ mod tests {
             token: Some("secret-token".to_string()),
             proxy: None,
             remote_launch: None,
+            colab: None,
         };
 
-        let request = build_ws_client_request(&url, &config).unwrap();
+        let request = build_ws_client_request(&url, &config, &[]).unwrap();
 
         assert_eq!(
             request

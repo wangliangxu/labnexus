@@ -3,16 +3,27 @@ import { t } from '../../i18n';
  * ConnectionPanel — Server connection form with proxy configuration.
  */
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ArrowLeft, Loader2 } from 'lucide-react';
-import type { JupyterServerConfig, JupyterHubLoginConfig, ProxyConfig, RemoteJupyterLaunch } from '../../types/jupyter';
-import { REDACTED_SERVER_SECRET } from '../../hooks/jupyterServerStorage';
+import type {
+  ColabConnectRequest,
+  ColabVariant,
+  JupyterServerConfig,
+  JupyterHubLoginConfig,
+  ProxyConfig,
+  RemoteJupyterLaunch,
+} from '../../types/jupyter';
+import { hubFormDefaults, REDACTED_SERVER_SECRET } from '../../hooks/jupyterServerStorage';
+import { ColabConnectSection } from './ColabConnectSection';
 import './ConnectionPanel.css';
+
+type ConnectionMode = 'server' | 'ssh' | 'colab';
 
 interface ConnectionPanelProps {
   onConnect: (config: JupyterServerConfig) => Promise<void>;
   onConnectHub?: (config: JupyterHubLoginConfig) => Promise<void>;
   onStartRemote: (launch: RemoteJupyterLaunch, name?: string) => Promise<void>;
+  onConnectColab?: (req: ColabConnectRequest) => Promise<void>;
   editConfig?: JupyterServerConfig;
   onSave?: (config: JupyterServerConfig) => Promise<void>;
   onBack?: () => void;
@@ -23,19 +34,34 @@ export function ConnectionPanel({
   onConnect,
   onConnectHub,
   onStartRemote,
+  onConnectColab,
   editConfig,
   onSave,
   onBack,
   isConnecting,
 }: ConnectionPanelProps) {
-  const [startViaSsh, setStartViaSsh] = useState(Boolean(editConfig?.remote_launch));
+  const [mode, setMode] = useState<ConnectionMode>(
+    editConfig?.colab ? 'colab' : editConfig?.remote_launch ? 'ssh' : 'server'
+  );
+  const startViaSsh = mode === 'ssh';
+  const isColab = mode === 'colab';
+  const [colabVariant, setColabVariant] = useState<ColabVariant>(
+    editConfig?.colab?.variant ?? 'GPU'
+  );
+  const [colabAccelerator, setColabAccelerator] = useState(
+    editConfig?.colab?.accelerator ?? 'T4'
+  );
+  const [colabEndpoint, setColabEndpoint] = useState(editConfig?.colab?.endpoint ?? '');
+  const [colabSignedIn, setColabSignedIn] = useState(false);
   const [remotePython, setRemotePython] = useState(editConfig?.remote_launch?.python ?? '');
-  const [authMode, setAuthMode] = useState<'token' | 'tljh'>('token');
+  const hub = hubFormDefaults(editConfig);
+  const [authMode, setAuthMode] = useState<'token' | 'tljh'>(hub ? 'tljh' : 'token');
+  const isHubLogin = mode === 'server' && authMode === 'tljh';
   const [name, setName] = useState(editConfig?.name ?? '');
-  const [url, setUrl] = useState(editConfig?.base_url ?? '');
+  const [url, setUrl] = useState(hub?.url ?? editConfig?.base_url ?? '');
   const [token, setToken] = useState('');
   const [removeToken, setRemoveToken] = useState(false);
-  const [username, setUsername] = useState('');
+  const [username, setUsername] = useState(hub?.username ?? '');
   const [password, setPassword] = useState('');
   const savedProxy = editConfig?.proxy;
   const [showProxy, setShowProxy] = useState(Boolean(savedProxy));
@@ -48,9 +74,83 @@ export function ConnectionPanel({
   const [removeProxyPassword, setRemoveProxyPassword] = useState(false);
   const [validationError, setValidationError] = useState<string>();
 
+  const buildProxyOrValidate = useCallback((): { proxy?: ProxyConfig; error?: string } => {
+    if (!showProxy) return {};
+    if (proxyType === 'ssh') {
+      if (!/^[A-Za-z0-9_.][A-Za-z0-9_.-]*$/.test(sshAlias.trim())) {
+        return { error: t('Enter a valid SSH host alias.') };
+      }
+      return { proxy: { proxy_type: 'ssh', host: sshAlias.trim() } };
+    }
+    const port = Number(proxyPort);
+    if (!proxyHost.trim() || !Number.isInteger(port) || port < 1 || port > 65535) {
+      return { error: t('Enter a proxy host and a port from 1 to 65535.') };
+    }
+    return {
+      proxy: {
+        proxy_type: proxyType,
+        host: proxyHost.trim(),
+        port,
+        username: proxyType === 'socks5' ? proxyUsername.trim() || undefined : undefined,
+        password: proxyType === 'socks5'
+          ? removeProxyPassword
+            ? ''
+            : proxyPassword || (savedProxy?.password ? REDACTED_SERVER_SECRET : undefined)
+          : undefined,
+      },
+    };
+  }, [
+    showProxy,
+    proxyType,
+    sshAlias,
+    proxyPort,
+    proxyHost,
+    proxyUsername,
+    removeProxyPassword,
+    proxyPassword,
+    savedProxy,
+  ]);
+
+  const buildColabProxy = useCallback(() => {
+    const result = buildProxyOrValidate();
+    return result.error ? undefined : result.proxy;
+  }, [buildProxyOrValidate]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setValidationError(undefined);
+    if (isColab) {
+      const { proxy, error } = buildProxyOrValidate();
+      if (error) {
+        setValidationError(error);
+        return;
+      }
+      const accelerator = colabVariant === 'DEFAULT' ? undefined : colabAccelerator || undefined;
+      if (editConfig && onSave) {
+        await onSave({
+          ...editConfig,
+          name: name.trim() || editConfig.name,
+          base_url: '',
+          token: undefined,
+          proxy,
+          colab: {
+            variant: colabVariant,
+            accelerator,
+            endpoint: colabEndpoint.trim() || undefined,
+            notebook_hash: editConfig.colab?.notebook_hash,
+          },
+        });
+      } else {
+        await onConnectColab?.({
+          name: name.trim() || undefined,
+          variant: colabVariant,
+          accelerator,
+          endpoint: colabEndpoint.trim() || undefined,
+          proxy,
+        });
+      }
+      return;
+    }
     if (startViaSsh) {
       const alias = sshAlias.trim();
       const python = remotePython.trim() || 'python3';
@@ -86,39 +186,17 @@ export function ConnectionPanel({
       return;
     }
 
-    let proxy: ProxyConfig | undefined;
-    if (showProxy) {
-      if (proxyType === 'ssh') {
-        if (!/^[A-Za-z0-9_.][A-Za-z0-9_.-]*$/.test(sshAlias.trim())) {
-          setValidationError(t('Enter a valid SSH host alias.'));
-          return;
-        }
-        proxy = { proxy_type: 'ssh', host: sshAlias.trim() };
-      } else {
-        const port = Number(proxyPort);
-        if (!proxyHost.trim() || !Number.isInteger(port) || port < 1 || port > 65535) {
-          setValidationError(t('Enter a proxy host and a port from 1 to 65535.'));
-          return;
-        }
-        proxy = {
-          proxy_type: proxyType,
-          host: proxyHost.trim(),
-          port,
-          username: proxyType === 'socks5' ? proxyUsername.trim() || undefined : undefined,
-          password: proxyType === 'socks5'
-            ? removeProxyPassword
-              ? ''
-              : proxyPassword || (savedProxy?.password ? REDACTED_SERVER_SECRET : undefined)
-            : undefined,
-        };
-      }
+    const { proxy, error: proxyError } = buildProxyOrValidate();
+    if (proxyError) {
+      setValidationError(proxyError);
+      return;
     }
 
     const baseUrl = url.trim().replace(/\/$/, '');
     if (authMode === 'tljh') {
       if (!username.trim() || !password) return;
       await onConnectHub?.({
-        id: crypto.randomUUID(),
+        id: editConfig?.id ?? crypto.randomUUID(),
         name: name.trim() || `${username.trim()} @ ${serverUrl.hostname}`,
         url: baseUrl,
         username: username.trim(),
@@ -132,6 +210,7 @@ export function ConnectionPanel({
       id: editConfig?.id ?? crypto.randomUUID(),
       name: name.trim() || serverUrl.hostname,
       base_url: baseUrl,
+      auth_mode: 'token',
       token: removeToken
         ? ''
         : token.trim() || (editConfig?.token ? REDACTED_SERVER_SECRET : undefined),
@@ -180,21 +259,30 @@ export function ConnectionPanel({
       {!editConfig && <div className="auth-mode-tabs">
         <button
           type="button"
-          className={`auth-mode-tab ${!startViaSsh ? 'active' : ''}`}
-          aria-pressed={!startViaSsh}
+          className={`auth-mode-tab ${mode === 'server' ? 'active' : ''}`}
+          aria-pressed={mode === 'server'}
           disabled={isConnecting}
-          onClick={() => setStartViaSsh(false)}
+          onClick={() => setMode('server')}
         >
           {t('Connect to running server')}
         </button>
         <button
           type="button"
-          className={`auth-mode-tab ${startViaSsh ? 'active' : ''}`}
-          aria-pressed={startViaSsh}
+          className={`auth-mode-tab ${mode === 'ssh' ? 'active' : ''}`}
+          aria-pressed={mode === 'ssh'}
           disabled={isConnecting}
-          onClick={() => setStartViaSsh(true)}
+          onClick={() => setMode('ssh')}
         >
           {t('Start via SSH')}
+        </button>
+        <button
+          type="button"
+          className={`auth-mode-tab ${mode === 'colab' ? 'active' : ''}`}
+          aria-pressed={mode === 'colab'}
+          disabled={isConnecting}
+          onClick={() => setMode('colab')}
+        >
+          {t('Google Colab')}
         </button>
       </div>}
 
@@ -212,7 +300,19 @@ export function ConnectionPanel({
           />
         </div>
 
-        {startViaSsh ? (
+        {isColab ? (
+          <ColabConnectSection
+            variant={colabVariant}
+            accelerator={colabAccelerator}
+            selectedEndpoint={colabEndpoint}
+            onVariantChange={setColabVariant}
+            onAcceleratorChange={setColabAccelerator}
+            onSelectedEndpointChange={setColabEndpoint}
+            buildProxyConfig={buildColabProxy}
+            onAuthReadyChange={setColabSignedIn}
+            disabled={isConnecting}
+          />
+        ) : startViaSsh ? (
           <>
             {sshAliasField}
             <div className="form-group">
@@ -246,22 +346,28 @@ export function ConnectionPanel({
               />
             </div>
 
-            {!editConfig && <div className="auth-mode-tabs">
+            <div className="auth-mode-tabs">
               <button
                 type="button"
                 className={`auth-mode-tab ${authMode === 'token' ? 'active' : ''}`}
-                onClick={() => setAuthMode('token')}
+                onClick={() => {
+                  if (hub && url === hub.url) setUrl(editConfig!.base_url);
+                  setAuthMode('token');
+                }}
               >
                 {t('Token Auth')}
               </button>
               <button
                 type="button"
                 className={`auth-mode-tab ${authMode === 'tljh' ? 'active' : ''}`}
-                onClick={() => setAuthMode('tljh')}
+                onClick={() => {
+                  if (hub && url === editConfig?.base_url) setUrl(hub.url);
+                  setAuthMode('tljh');
+                }}
               >
                 {t('TLJH / Login')}
               </button>
-            </div>}
+            </div>
 
             {authMode === 'token' ? (
               <div className="form-group animate-slide-in">
@@ -316,6 +422,11 @@ export function ConnectionPanel({
             )}
 
             {/* Proxy Toggle */}
+          </>
+        )}
+
+        {!startViaSsh && (
+          <>
             <div className="form-group">
               <label className="form-checkbox">
                 <input
@@ -412,7 +523,7 @@ export function ConnectionPanel({
           </>
         )}
 
-        {editConfig && <p className="form-hint">{t('Changes apply the next time you connect.')}</p>}
+        {editConfig && !isHubLogin && <p className="form-hint">{t('Changes apply the next time you connect.')}</p>}
         {validationError && <p role="alert" className="form-hint text-red-400">{validationError}</p>}
 
         <button
@@ -420,20 +531,32 @@ export function ConnectionPanel({
           className="btn btn-primary connect-btn"
           disabled={
             isConnecting ||
-            (startViaSsh
-              ? !sshAlias.trim()
-              : !url.trim() ||
-                (showProxy && proxyType === 'ssh' && !sshAlias.trim()) ||
-                (authMode === 'tljh' && (!username.trim() || !password)))
+            (isColab
+              ? !editConfig && !colabSignedIn
+              : startViaSsh
+                ? !sshAlias.trim()
+                : !url.trim() ||
+                  (showProxy && proxyType === 'ssh' && !sshAlias.trim()) ||
+                  (authMode === 'tljh' && (!username.trim() || !password)))
           }
         >
           {isConnecting ? (
             <span className="inline-flex items-center justify-center gap-1.5">
               <Loader2 size={14} className="animate-spin" />
-              <span>{t(editConfig ? 'Saving...' : 'Connecting...')}</span>
+              <span>{t(editConfig && !isHubLogin ? 'Saving...' : 'Connecting...')}</span>
             </span>
           ) : (
-            t(editConfig ? 'Save changes' : startViaSsh ? 'Start and connect' : 'Connect')
+            t(
+              editConfig && !isHubLogin
+                ? 'Save changes'
+                : isColab
+                  ? colabEndpoint
+                    ? 'Attach to runtime'
+                    : 'Connect to Colab'
+                  : startViaSsh
+                    ? 'Start and connect'
+                    : 'Connect'
+            )
           )}
         </button>
       </form>

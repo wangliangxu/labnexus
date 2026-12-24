@@ -7,7 +7,10 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::error::AppError;
-use crate::jupyter::client::{build_http_client, JupyterClient};
+use crate::jupyter::client::{build_http_client, DynamicHeaders, JupyterClient};
+use crate::jupyter::colab::{
+    self, ColabAssignment, ColabAuthStatus, ColabConnectRequest, ColabRuntimeSession,
+};
 use crate::jupyter::health::ConnectionMonitor;
 use crate::jupyter::types::*;
 use crate::jupyter::{remote, ssh::SshTunnel};
@@ -126,7 +129,11 @@ fn apply_server_credentials(
 }
 
 fn resolve_and_persist_server_secrets(config: &mut JupyterServerConfig) -> Result<(), AppError> {
-    if config.remote_launch.is_some() || config.id == crate::jupyter::local::LOCAL_SERVER_ID {
+    if config.remote_launch.is_some()
+        || config.colab.is_some()
+        || colab::is_managed(&config.id)
+        || config.id == crate::jupyter::local::LOCAL_SERVER_ID
+    {
         return Ok(());
     }
     let token = config.token.as_deref();
@@ -154,13 +161,27 @@ fn resolve_and_persist_server_secrets(config: &mut JupyterServerConfig) -> Resul
         }
         Err(error) => return Err(AppError::JupyterConnection(error)),
     };
-    if token == Some(REDACTED_SECRET) {
-        config.token = credentials.token;
+    // /api may allow anonymous requests. Never let an unauthenticated
+    // "success" overwrite the saved credential markers in the frontend.
+    restore_saved_secret(&mut config.token, credentials.token, "Jupyter token")?;
+    if let Some(proxy) = config.proxy.as_mut() {
+        restore_saved_secret(&mut proxy.password, credentials.proxy_password, "proxy password")?;
     }
-    if proxy_password == Some(REDACTED_SECRET) {
-        if let Some(proxy) = config.proxy.as_mut() {
-            proxy.password = credentials.proxy_password;
-        }
+    Ok(())
+}
+
+fn restore_saved_secret(
+    field: &mut Option<String>,
+    saved: Option<String>,
+    label: &str,
+) -> Result<(), AppError> {
+    if field.as_deref() == Some(REDACTED_SECRET) {
+        let secret = saved.filter(|s| !s.is_empty()).ok_or_else(|| {
+            AppError::JupyterAuth(format!(
+                "Saved {label} unavailable. Check keychain access or edit the server to re-enter it."
+            ))
+        })?;
+        *field = Some(secret);
     }
     Ok(())
 }
@@ -172,7 +193,10 @@ pub async fn jupyter_save_server_credentials(
     token: Option<String>,
     proxy_password: Option<String>,
 ) -> Result<(), AppError> {
-    if remote::is_managed(&server_id) || server_id == crate::jupyter::local::LOCAL_SERVER_ID {
+    if remote::is_managed(&server_id)
+        || colab::is_managed(&server_id)
+        || server_id == crate::jupyter::local::LOCAL_SERVER_ID
+    {
         return Err(AppError::Other(
             "Managed servers use generated credentials.".into(),
         ));
@@ -197,8 +221,13 @@ pub async fn jupyter_connect(
             "Start this managed Jupyter server through its SSH launch profile.".into(),
         ));
     }
+    if colab::is_managed(&config.id) || config.colab.is_some() {
+        return Err(AppError::JupyterConnection(
+            "Connect to this Google Colab server through its Colab runtime profile.".into(),
+        ));
+    }
     resolve_and_persist_server_secrets(&mut config)?;
-    connect_server(state, app, config, None).await
+    connect_server(state, app, config, None, None, None).await
 }
 
 async fn connect_server(
@@ -206,6 +235,8 @@ async fn connect_server(
     app: AppHandle,
     config: JupyterServerConfig,
     ssh: Option<Arc<SshTunnel>>,
+    custom_headers: Option<DynamicHeaders>,
+    colab_session: Option<ColabRuntimeSession>,
 ) -> Result<ServerConnection, AppError> {
     // Emit connecting status
     let _ = app.emit(
@@ -221,7 +252,15 @@ async fn connect_server(
             Some(ssh) => Some(ssh),
             None => SshTunnel::for_proxy(config.proxy.as_ref()).await?,
         };
-        let client = JupyterClient::new(&config, ssh.as_deref())?;
+        let client = match custom_headers {
+            Some(headers) => JupyterClient::with_dynamic_headers(
+                &config,
+                ssh.as_deref(),
+                headers,
+                config.colab.is_none(),
+            )?,
+            None => JupyterClient::new(&config, ssh.as_deref())?,
+        };
         Ok::<_, AppError>((client, ssh))
     };
     let (client, ssh) = match setup.await {
@@ -265,6 +304,7 @@ async fn connect_server(
                     server_info: None,
                     config: config.clone(),
                     ssh: None,
+                    colab: None,
                     monitor: None,
                     error_message: Some(error_msg.clone()),
                 },
@@ -280,6 +320,7 @@ async fn connect_server(
         server_info,
         config,
         ssh,
+        colab: colab_session,
         monitor: None,
         error_message: None,
     };
@@ -391,7 +432,7 @@ pub async fn jupyter_start_remote(
             )
         {
             let connection = if connection.status == ConnectionStatus::Disconnected {
-                connect_server(state.clone(), app, connection.config, Some(ssh)).await?
+                connect_server(state.clone(), app, connection.config, Some(ssh), None, None).await?
             } else {
                 connection
             };
@@ -404,7 +445,7 @@ pub async fn jupyter_start_remote(
 
     let (mut config, ssh) = remote::launch(launch, name).await?;
     config.id = id.clone();
-    let result = connect_server(state.clone(), app, config, Some(ssh.clone())).await;
+    let result = connect_server(state.clone(), app, config, Some(ssh.clone()), None, None).await;
     match result {
         Ok(connection) => {
             *state.active_server_id.write().await = Some(id);
@@ -459,6 +500,7 @@ pub async fn jupyter_hub_login(
         token: None,
         proxy: req.proxy.take(),
         remote_launch: None,
+        colab: None,
     };
     if config
         .proxy
@@ -629,7 +671,150 @@ pub async fn jupyter_hub_login(
     resolve_and_persist_server_secrets(&mut config)?;
 
     // Connect using normal jupyter_connect flow
-    connect_server(state, app, config, ssh).await
+    connect_server(state, app, config, ssh, None, None).await
+}
+
+// ─── Google Colab Commands ─────────────────────────────────────────────
+
+/// Get the current Google Colab authentication and OAuth client configuration status.
+#[tauri::command]
+pub async fn jupyter_colab_status() -> Result<ColabAuthStatus, AppError> {
+    colab::auth_status().await
+}
+
+/// Save Google OAuth Desktop App client credentials (manual fields or downloaded JSON).
+#[tauri::command]
+pub async fn jupyter_colab_save_client_config(
+    client_id: Option<String>,
+    client_secret: Option<String>,
+    credentials_json: Option<String>,
+) -> Result<ColabAuthStatus, AppError> {
+    colab::save_client_config(client_id, client_secret, credentials_json).await
+}
+
+/// Start Google OAuth 2.0 (PKCE) loopback login in the system browser.
+#[tauri::command]
+pub async fn jupyter_colab_login(
+    app: AppHandle,
+    proxy: Option<ProxyConfig>,
+) -> Result<(), AppError> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = colab::start_login(app.clone(), proxy).await?;
+    if app.opener().open_url(url, None::<&str>).is_err() {
+        colab::cancel_login().await;
+        return Err(AppError::JupyterAuth(
+            "Unable to open the system browser for Google Colab sign-in.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Cancel an in-progress Google Colab OAuth sign-in.
+#[tauri::command]
+pub async fn jupyter_colab_cancel_login() -> Result<(), AppError> {
+    colab::cancel_login().await;
+    Ok(())
+}
+
+/// Sign out of Google Colab and clear stored OAuth tokens from Keychain.
+#[tauri::command]
+pub async fn jupyter_colab_logout() -> Result<ColabAuthStatus, AppError> {
+    colab::logout().await
+}
+
+/// List currently assigned Google Colab runtimes for the signed-in account.
+#[tauri::command]
+pub async fn jupyter_colab_list_runtimes(
+    proxy: Option<ProxyConfig>,
+) -> Result<Vec<ColabAssignment>, AppError> {
+    colab::list_assignments(proxy.as_ref()).await
+}
+
+/// Allocate or attach to a Google Colab runtime and connect through the standard Jupyter flow.
+#[tauri::command]
+pub async fn jupyter_colab_connect(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    req: ColabConnectRequest,
+) -> Result<ServerConnection, AppError> {
+    let ssh = SshTunnel::for_proxy(req.proxy.as_ref()).await?;
+    let http = build_http_client(req.proxy.as_ref(), ssh.as_deref())?;
+    let runtime = colab::assign_or_attach_runtime(&http, &req).await?;
+
+    let id = match req.server_id {
+        Some(id) if colab::is_managed(&id) => id,
+        Some(_) => return Err(AppError::Other("Invalid managed Colab server ID.".into())),
+        None => colab::server_id(
+            &runtime.notebook_hash,
+            &runtime.variant,
+            runtime.accelerator.as_deref(),
+        ),
+    };
+
+    let headers: DynamicHeaders = Arc::new(std::sync::RwLock::new(colab::build_runtime_headers(
+        &runtime.proxy_token,
+    )));
+    let session = colab::start_runtime_session(
+        runtime.endpoint.clone(),
+        runtime.token_expires_in_secs,
+        headers.clone(),
+        req.proxy.clone(),
+        ssh.clone(),
+    );
+    let config = colab::build_server_config(id.clone(), req.name, &runtime, req.proxy);
+    let connection = connect_server(
+        state.clone(),
+        app,
+        config,
+        ssh,
+        Some(headers),
+        Some(session),
+    )
+    .await?;
+    *state.active_server_id.write().await = Some(id);
+    Ok(connection)
+}
+
+/// Unassign (terminate) a Google Colab runtime to release GPU/TPU quota.
+#[tauri::command]
+pub async fn jupyter_colab_unassign(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    server_id: Option<String>,
+    endpoint: Option<String>,
+    proxy: Option<ProxyConfig>,
+) -> Result<(), AppError> {
+    let mut resolved_endpoint = endpoint.filter(|value| !value.trim().is_empty());
+    let mut resolved_proxy = proxy;
+
+    if let Some(ref sid) = server_id {
+        let existing = {
+            let connections = state.connections.read().await;
+            connections.get(sid).map(|conn| {
+                (
+                    conn.colab
+                        .as_ref()
+                        .map(|c| c.endpoint.clone())
+                        .or_else(|| conn.config.colab.as_ref().and_then(|c| c.endpoint.clone())),
+                    conn.config.proxy.clone(),
+                )
+            })
+        };
+        if let Some((ep, prx)) = existing {
+            if resolved_endpoint.is_none() {
+                resolved_endpoint = ep;
+            }
+            if resolved_proxy.is_none() {
+                resolved_proxy = prx;
+            }
+        }
+        jupyter_disconnect(state, app, sid.clone()).await?;
+    }
+
+    if let Some(ep) = resolved_endpoint {
+        colab::unassign_runtime(&ep, resolved_proxy.as_ref()).await?;
+    }
+    Ok(())
 }
 
 /// Disconnect from a Jupyter server.
@@ -764,7 +949,7 @@ pub async fn jupyter_restart_hub_server(
     for _ in 0..30 {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         if hub_server_is_ready(&http, &target, &token).await {
-            return connect_server(state, app, config, ssh).await;
+            return connect_server(state, app, config, ssh, None, None).await;
         }
     }
 
@@ -990,11 +1175,12 @@ pub async fn jupyter_connect_kernel_ws(
         .get(client.server_id())
         .ok_or_else(|| AppError::ServerNotFound(client.server_id().to_string()))?;
     let config = conn.websocket_config();
+    let headers = conn.websocket_headers();
     drop(connections);
 
     state
         .kernel_ws
-        .connect(app, &config, &kernel_id, &ws_url, on_message)
+        .connect(app, &config, &headers, &kernel_id, &ws_url, on_message)
         .await
 }
 
@@ -1091,11 +1277,12 @@ pub async fn jupyter_connect_terminal(
         .get(client.server_id())
         .ok_or_else(|| AppError::ServerNotFound(client.server_id().to_string()))?;
     let config = conn.websocket_config();
+    let headers = conn.websocket_headers();
     drop(connections);
 
     state
         .terminal_ws
-        .connect(app, &config, &name, &ws_url)
+        .connect(app, &config, &headers, &name, &ws_url)
         .await
 }
 
@@ -1259,6 +1446,25 @@ async fn get_client(state: &AppState, server_id: Option<&str>) -> Result<Jupyter
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_secret_requires_a_value_only_for_marked_fields() {
+        let mut field = Some(REDACTED_SECRET.to_string());
+        for missing in [None, Some(String::new())] {
+            assert!(matches!(
+                restore_saved_secret(&mut field, missing, "token"),
+                Err(AppError::JupyterAuth(_))
+            ));
+            assert_eq!(field.as_deref(), Some(REDACTED_SECRET));
+        }
+        restore_saved_secret(&mut field, Some("stored".into()), "token").unwrap();
+        assert_eq!(field.as_deref(), Some("stored"));
+        restore_saved_secret(&mut field, None, "token").unwrap();
+        assert_eq!(field.as_deref(), Some("stored"));
+        let mut anonymous = None;
+        restore_saved_secret(&mut anonymous, Some("unused".into()), "token").unwrap();
+        assert!(anonymous.is_none());
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

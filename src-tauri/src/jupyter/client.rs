@@ -29,6 +29,9 @@ fn contents_api_path(path: &str) -> String {
     format!("/api/contents/{encoded_path}")
 }
 
+/// Shared dynamic custom HTTP/WebSocket headers (e.g. Colab runtime proxy token).
+pub type DynamicHeaders = Arc<std::sync::RwLock<Vec<(String, String)>>>;
+
 /// A client for communicating with a single remote Jupyter server.
 #[derive(Debug, Clone)]
 pub struct JupyterClient {
@@ -38,6 +41,10 @@ pub struct JupyterClient {
     base_url: Url,
     /// Auth token for the server.
     token: Option<String>,
+    /// Dynamic custom headers attached to every HTTP and WebSocket request.
+    custom_headers: DynamicHeaders,
+    /// Whether to append `?token=...` on WebSocket URLs.
+    use_token_query: bool,
     /// Server ID (for multi-server management).
     server_id: String,
     /// Serialize Save As operations across clones of this server connection.
@@ -97,6 +104,21 @@ pub fn build_http_client(
 impl JupyterClient {
     /// Create a new JupyterClient from a server configuration.
     pub fn new(config: &JupyterServerConfig, ssh: Option<&SshTunnel>) -> Result<Self, AppError> {
+        Self::with_dynamic_headers(
+            config,
+            ssh,
+            Arc::new(std::sync::RwLock::new(Vec::new())),
+            true,
+        )
+    }
+
+    /// Create a new JupyterClient with shared dynamic headers (e.g. for Colab runtimes).
+    pub fn with_dynamic_headers(
+        config: &JupyterServerConfig,
+        ssh: Option<&SshTunnel>,
+        custom_headers: DynamicHeaders,
+        use_token_query: bool,
+    ) -> Result<Self, AppError> {
         let base_url = Url::parse(&config.base_url)
             .map_err(|e| AppError::JupyterConnection(format!("Invalid URL: {}", e)))?;
 
@@ -114,14 +136,36 @@ impl JupyterClient {
             http,
             base_url,
             token: config.token.clone(),
+            custom_headers,
+            use_token_query,
             server_id: config.id.clone(),
             notebook_copy_lock: Arc::new(Mutex::new(())),
         })
     }
 
+    /// Snapshot the current custom headers (for WebSocket handshakes).
+    pub fn current_custom_headers(&self) -> Vec<(String, String)> {
+        self.custom_headers
+            .read()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
+    }
+
     /// Get the server ID.
     pub fn server_id(&self) -> &str {
         &self.server_id
+    }
+
+    fn apply_auth(&self, mut req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        if let Some(token) = &self.token {
+            req = req.header("Authorization", format!("token {}", token));
+        }
+        if let Ok(headers) = self.custom_headers.read() {
+            for (name, value) in headers.iter() {
+                req = req.header(name.as_str(), value.as_str());
+            }
+        }
+        req
     }
 
     /// Build a full URL for an API endpoint.
@@ -136,51 +180,31 @@ impl JupyterClient {
     /// Build a GET request with authentication.
     fn get(&self, path: &str) -> Result<reqwest::RequestBuilder, AppError> {
         let url = self.api_url(path)?;
-        let mut req = self.http.get(url);
-        if let Some(token) = &self.token {
-            req = req.header("Authorization", format!("token {}", token));
-        }
-        Ok(req)
+        Ok(self.apply_auth(self.http.get(url)))
     }
 
     /// Build a POST request with authentication.
     fn post(&self, path: &str) -> Result<reqwest::RequestBuilder, AppError> {
         let url = self.api_url(path)?;
-        let mut req = self.http.post(url);
-        if let Some(token) = &self.token {
-            req = req.header("Authorization", format!("token {}", token));
-        }
-        Ok(req)
+        Ok(self.apply_auth(self.http.post(url)))
     }
 
     /// Build a PUT request with authentication.
     fn put(&self, path: &str) -> Result<reqwest::RequestBuilder, AppError> {
         let url = self.api_url(path)?;
-        let mut req = self.http.put(url);
-        if let Some(token) = &self.token {
-            req = req.header("Authorization", format!("token {}", token));
-        }
-        Ok(req)
+        Ok(self.apply_auth(self.http.put(url)))
     }
 
     /// Build a DELETE request with authentication.
     fn delete(&self, path: &str) -> Result<reqwest::RequestBuilder, AppError> {
         let url = self.api_url(path)?;
-        let mut req = self.http.delete(url);
-        if let Some(token) = &self.token {
-            req = req.header("Authorization", format!("token {}", token));
-        }
-        Ok(req)
+        Ok(self.apply_auth(self.http.delete(url)))
     }
 
     /// Build a PATCH request with authentication.
     fn patch(&self, path: &str) -> Result<reqwest::RequestBuilder, AppError> {
         let url = self.api_url(path)?;
-        let mut req = self.http.patch(url);
-        if let Some(token) = &self.token {
-            req = req.header("Authorization", format!("token {}", token));
-        }
-        Ok(req)
+        Ok(self.apply_auth(self.http.patch(url)))
     }
 
     /// Parse an API response, converting HTTP errors to AppError.
@@ -517,8 +541,10 @@ impl JupyterClient {
         ws_url.set_path(&path);
 
         // Add token as query parameter for WebSocket auth
-        if let Some(token) = &self.token {
-            ws_url.set_query(Some(&format!("token={}", token)));
+        if self.use_token_query {
+            if let Some(token) = &self.token {
+                ws_url.set_query(Some(&format!("token={}", token)));
+            }
         }
 
         Ok(ws_url.to_string())
@@ -577,8 +603,10 @@ impl JupyterClient {
         let path = format!("{}/terminals/websocket/{}", base_path, name);
         ws_url.set_path(&path);
 
-        if let Some(token) = &self.token {
-            ws_url.set_query(Some(&format!("token={}", token)));
+        if self.use_token_query {
+            if let Some(token) = &self.token {
+                ws_url.set_query(Some(&format!("token={}", token)));
+            }
         }
 
         Ok(ws_url.to_string())

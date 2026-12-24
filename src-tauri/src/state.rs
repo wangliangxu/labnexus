@@ -9,6 +9,7 @@ use tokio::sync::{oneshot, Mutex, RwLock};
 
 use crate::error::AppError;
 use crate::jupyter::client::JupyterClient;
+use crate::jupyter::colab::ColabRuntimeSession;
 use crate::jupyter::health::ConnectionMonitor;
 use crate::jupyter::ssh::SshTunnel;
 use crate::jupyter::terminal_ws::TerminalWsManager;
@@ -53,6 +54,7 @@ pub struct ManagedConnection {
     /// The server configuration used to create this connection.
     pub config: JupyterServerConfig,
     pub ssh: Option<Arc<SshTunnel>>,
+    pub colab: Option<ColabRuntimeSession>,
     pub monitor: Option<ConnectionMonitor>,
     /// Error message if connection failed.
     pub error_message: Option<String>,
@@ -81,6 +83,13 @@ impl ManagedConnection {
             });
         }
         config
+    }
+
+    pub fn websocket_headers(&self) -> Vec<(String, String)> {
+        self.client
+            .as_ref()
+            .map(JupyterClient::current_custom_headers)
+            .unwrap_or_default()
     }
 }
 

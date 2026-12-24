@@ -14,14 +14,20 @@ use crate::state::{AppState, ManagedConnection};
 
 const SSH_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 const API_CHECK_INTERVAL: Duration = Duration::from_secs(10);
+const COLAB_CHECK_INTERVAL: Duration = Duration::from_secs(30);
 const API_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct ConnectionMonitor(AbortHandle);
 
 impl ConnectionMonitor {
     pub fn start(state: &AppState, app: AppHandle, connection: &ManagedConnection) -> Option<Self> {
-        let proxy = connection.config.proxy.as_ref()?;
-        if !matches!(proxy.proxy_type, ProxyType::Ssh | ProxyType::Socks5) {
+        let is_colab = connection.config.colab.is_some();
+        let is_tunneled = connection
+            .config
+            .proxy
+            .as_ref()
+            .is_some_and(|proxy| matches!(proxy.proxy_type, ProxyType::Ssh | ProxyType::Socks5));
+        if !is_colab && !is_tunneled {
             return None;
         }
         let connections = Arc::downgrade(&state.connections);
@@ -32,10 +38,25 @@ impl ConnectionMonitor {
             let (message, tunnel_exited) = match ssh {
                 Some(ssh) => tokio::select! {
                     _ = wait_for_tunnel_exit(ssh) => ("SSH tunnel disconnected.", true),
-                    _ = wait_for_unreachable(&client, API_CHECK_INTERVAL, API_CHECK_TIMEOUT) => {
-                        ("Jupyter server is unreachable through the SSH tunnel.", false)
+                    _ = wait_for_unreachable(
+                        &client,
+                        if is_colab { COLAB_CHECK_INTERVAL } else { API_CHECK_INTERVAL },
+                        API_CHECK_TIMEOUT,
+                    ) => {
+                        (
+                            if is_colab {
+                                "Google Colab runtime is no longer reachable."
+                            } else {
+                                "Jupyter server is unreachable through the SSH tunnel."
+                            },
+                            false,
+                        )
                     }
                 },
+                None if is_colab => {
+                    wait_for_unreachable(&client, COLAB_CHECK_INTERVAL, API_CHECK_TIMEOUT).await;
+                    ("Google Colab runtime is no longer reachable.", false)
+                }
                 None => {
                     wait_for_unreachable(&client, API_CHECK_INTERVAL, API_CHECK_TIMEOUT).await;
                     (
@@ -68,6 +89,7 @@ impl ConnectionMonitor {
             if tunnel_exited || connection.config.remote_launch.is_none() {
                 connection.client = None;
                 connection.ssh = None;
+                connection.colab = None;
             }
             connection.error_message = Some(message.to_owned());
             let _ = app.emit(
@@ -134,6 +156,7 @@ mod tests {
                 token: None,
                 proxy: None,
                 remote_launch: None,
+                colab: None,
             },
             None,
         )

@@ -59,6 +59,21 @@ export function loadSavedServers(): JupyterServerConfig[] {
   }
 }
 
+// Earlier releases retained only the spawned server URL. Infer form defaults
+// for those profiles without changing how standalone token servers connect.
+export function hubFormDefaults(config?: JupyterServerConfig) {
+  if (!config || config.auth_mode === 'token' || config.remote_launch || config.colab) return;
+  if (config.hub) return config.hub;
+  try {
+    const url = new URL(config.base_url);
+    const match = url.pathname.match(/^(.*)\/user\/([^/]+)\/?$/);
+    if (!match || !['https:', 'http:'].includes(url.protocol)) return;
+    return { url: url.origin + match[1], username: decodeURIComponent(match[2]) };
+  } catch {
+    return;
+  }
+}
+
 export const REDACTED_SERVER_SECRET = '••••••••';
 
 export function redactServerSecretsForStorage(
@@ -66,6 +81,21 @@ export function redactServerSecretsForStorage(
 ): JupyterServerConfig {
   if (config.remote_launch) {
     return { ...config, base_url: '', token: undefined };
+  }
+  if (config.colab) {
+    return {
+      ...config,
+      base_url: '',
+      token: undefined,
+      proxy: config.proxy
+        ? {
+            ...config.proxy,
+            password: config.proxy.password
+              ? REDACTED_SERVER_SECRET
+              : config.proxy.password,
+          }
+        : config.proxy,
+    };
   }
   return {
     ...config,

@@ -60,6 +60,7 @@ pub async fn launch(
             password: None,
         }),
         remote_launch: Some(launch),
+        colab: None,
     };
     Ok((config, ssh))
 }

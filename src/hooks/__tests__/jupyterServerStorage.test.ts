@@ -1,4 +1,5 @@
 import {
+  hubFormDefaults,
   removeSavedServer,
   prepareServerConfigEdit,
   REDACTED_SERVER_SECRET,
@@ -87,6 +88,25 @@ assert(
   'managed SSH profiles preserve the selected environment for relaunch'
 );
 
+const managedColab = redactServerSecretsForStorage({
+  id: 'labnexus-colab-abc',
+  name: 'Google Colab (GPU · T4)',
+  base_url: 'https://8080-m-s-123.prod.colab.dev',
+  token: 'ephemeral-jwt',
+  proxy: { proxy_type: 'socks5', host: '127.0.0.1', port: 1080, password: 'secret' },
+  colab: { variant: 'GPU', accelerator: 'T4', endpoint: 'm-s-123', notebook_hash: 'nbh-1' },
+});
+assert(
+  managedColab.base_url === '' && managedColab.token === undefined,
+  'managed Colab profiles omit ephemeral runtime URL and token'
+);
+assert(
+  managedColab.colab?.variant === 'GPU' &&
+    managedColab.colab.accelerator === 'T4' &&
+    managedColab.proxy?.password === REDACTED_SERVER_SECRET,
+  'managed Colab profiles preserve hardware config and redact proxy password'
+);
+
 const removed = removeSavedServer(appended, 'server-1');
 assert(removed.length === 1, 'remove deletes matching server id');
 assert(removed[0].id === 'server-2', 'remove keeps other saved servers');
@@ -105,3 +125,13 @@ const edited = prepareServerConfigEdit({ ...savedCredentials, token: 'new-token'
 assert(edited.token === 'new-token', 'the replacement token is sent to the credential store');
 assert(edited.profile.token === REDACTED_SERVER_SECRET, 'the replacement token is redacted in storage');
 assert(edited.proxyPassword === '' && edited.profile.proxy === undefined, 'turning off the proxy removes its credential');
+
+const legacyHub = hubFormDefaults({ ...second, base_url: 'https://example.test/prefix/user/me/' });
+assert(legacyHub?.url === 'https://example.test/prefix' && legacyHub.username === 'me',
+  'legacy Hub editing uses the Hub root and username');
+assert(!hubFormDefaults({ ...second, auth_mode: 'token' }), 'respect explicit token login');
+assert(!hubFormDefaults(first), 'standalone server does not default to Hub');
+const hub = { url: 'https://example.test', username: 'me' };
+const storedHub = redactServerSecretsForStorage({ ...second, auth_mode: 'tljh', hub, token: 'issued' });
+assert(hubFormDefaults(storedHub)?.username === 'me' && storedHub.token === REDACTED_SERVER_SECRET,
+  'retain login settings but redact issued credential');

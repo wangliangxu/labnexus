@@ -15,3 +15,16 @@ export function markServerConnectionError(
       : server
   );
 }
+
+export interface ConnectionIssue {
+  message: string;
+  serverId?: string;
+}
+
+export function visibleConnectionError(
+  issue: ConnectionIssue | null,
+  selectedId: string | null,
+): string | null {
+  if (!issue || (issue.serverId && selectedId && issue.serverId !== selectedId)) return null;
+  return issue.message;
+}

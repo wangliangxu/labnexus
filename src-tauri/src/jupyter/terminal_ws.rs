@@ -63,6 +63,7 @@ impl TerminalWsManager {
         &self,
         app: AppHandle,
         config: &JupyterServerConfig,
+        extra_headers: &[(String, String)],
         terminal_name: &str,
         ws_url: &str,
     ) -> Result<(), AppError> {
@@ -72,7 +73,7 @@ impl TerminalWsManager {
         let url = Url::parse(ws_url)
             .map_err(|e| AppError::JupyterConnection(format!("Invalid WebSocket URL: {}", e)))?;
 
-        let ws_stream = connect_ws_stream(&url, config).await?;
+        let ws_stream = connect_ws_stream(&url, config, extra_headers).await?;
         let (mut write_half, mut read_half) = futures_util::StreamExt::split(ws_stream);
 
         let (tx, mut rx) = mpsc::channel::<String>(100);

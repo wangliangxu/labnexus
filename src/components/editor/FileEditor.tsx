@@ -24,6 +24,7 @@ import { renderSanitizedMarkdown, sanitizeSvgFragment } from '../../utils/saniti
 interface FileEditorProps {
   path: string;
   serverId?: string;
+  inactiveServerFallback?: React.ReactElement | null;
   isActiveTab?: boolean;
   onDirtyChange?: (isDirty: boolean) => void;
 }
@@ -131,6 +132,7 @@ const toolbarBtn =
 export const FileEditor: React.FC<FileEditorProps> = ({
   path,
   serverId,
+  inactiveServerFallback,
   isActiveTab = true,
   onDirtyChange,
 }) => {
@@ -300,6 +302,8 @@ export const FileEditor: React.FC<FileEditorProps> = ({
       </div>
     );
   }
+
+  if (inactiveServerFallback && loadError) return inactiveServerFallback;
 
   if (loadError) {
     return (

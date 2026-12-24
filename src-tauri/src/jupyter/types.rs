@@ -23,12 +23,35 @@ pub struct JupyterServerConfig {
     pub proxy: Option<ProxyConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_launch: Option<RemoteJupyterLaunch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colab: Option<ColabServerConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteJupyterLaunch {
     pub alias: String,
     pub python: String,
+}
+
+fn default_colab_variant() -> String {
+    "DEFAULT".to_string()
+}
+
+/// Configuration for connecting to a native Google Colab runtime.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColabServerConfig {
+    /// Hardware variant: "DEFAULT" (CPU), "GPU", or "TPU".
+    #[serde(default = "default_colab_variant")]
+    pub variant: String,
+    /// Optional accelerator model (e.g., "T4", "L4", "A100", "V2_8").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accelerator: Option<String>,
+    /// Assigned Colab runtime endpoint identifier (e.g., "m-s-...").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    /// Stable notebook hash (`nbh`) used for runtime assignment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notebook_hash: Option<String>,
 }
 
 /// Request for logging into a JupyterHub/TLJH server with username and password.

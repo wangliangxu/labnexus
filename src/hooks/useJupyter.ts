@@ -10,6 +10,7 @@ import type {
   JupyterServerConfig,
   JupyterHubLoginConfig,
   RemoteJupyterLaunch,
+  ColabConnectRequest,
   ServerConnection,
   ConnectionStatus,
   JupyterConnectionEvent,
@@ -17,6 +18,8 @@ import type {
 import {
   jupyterStartLocal,
   jupyterStartRemote,
+  jupyterColabConnect,
+  jupyterColabUnassign,
   jupyterSaveServerCredentials,
   jupyterConnect,
   jupyterHubLogin,
@@ -34,13 +37,15 @@ import {
   prepareServerConfigEdit,
   toDisconnectedConnections,
 } from './jupyterServerStorage';
-import { markServerConnectionError } from './jupyterConnectionState';
+import { markServerConnectionError, type ConnectionIssue } from './jupyterConnectionState';
 import { normalizeJupyterConnectionErrorMessage } from '../jupyterConnectionErrors';
 import { connectWithStoppedServerAutoStart } from '../jupyterAutoStart';
 
 interface UseJupyterReturn {
   startLocal: () => Promise<boolean>;
   startRemote: (launch: RemoteJupyterLaunch, name?: string, serverId?: string) => Promise<boolean>;
+  connectColab: (req: ColabConnectRequest) => Promise<boolean>;
+  unassignColab: (serverId: string) => Promise<void>;
   /** All server connections */
   servers: ServerConnection[];
   /** ID of the active server */
@@ -48,11 +53,11 @@ interface UseJupyterReturn {
   /** Whether any connection operation is in progress */
   isConnecting: boolean;
   /** Last error message */
-  error: string | null;
+  issue: ConnectionIssue | null;
   /** Connect to a Jupyter server */
-  connect: (config: JupyterServerConfig) => Promise<void>;
+  connect: (config: JupyterServerConfig) => Promise<boolean>;
   /** Connect to a JupyterHub/TLJH server via login */
-  connectHub: (config: JupyterHubLoginConfig) => Promise<void>;
+  connectHub: (config: JupyterHubLoginConfig) => Promise<boolean>;
   /** Save a connection profile for the next connection. */
   saveConnectionConfig: (config: JupyterServerConfig, previous: JupyterServerConfig) => Promise<boolean>;
   /** Disconnect from a server */
@@ -76,10 +81,14 @@ interface UseJupyterReturn {
 export function useJupyter(): UseJupyterReturn {
   const localStartPending = useRef(false);
   const remoteStartPending = useRef(false);
+  const colabConnectPending = useRef(false);
   const [servers, setServers] = useState(() => toDisconnectedConnections(loadSavedServers()));
   const [activeServerId, setActiveServerId] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [issue, setIssue] = useState<ConnectionIssue | null>(null);
+  const setError = useCallback((message: string | null, serverId?: string) => {
+    setIssue(message ? { message, serverId } : null);
+  }, []);
 
   // Listen for connection status events from the Rust backend
   useEffect(() => {
@@ -135,6 +144,8 @@ export function useJupyter(): UseJupyterReturn {
           jupyterConnect,
           jupyterRestartHubServer
         );
+        connection.config.auth_mode = config.auth_mode;
+        connection.config.hub = config.hub;
         saveServerConfig(connection.config);
         setServers((prev) => {
           const existing = prev.findIndex((s) => s.config.id === config.id);
@@ -149,14 +160,16 @@ export function useJupyter(): UseJupyterReturn {
           await jupyterSetActive(connection.config.id);
         }
         setActiveServerId((current) => activate ? connection.config.id : current ?? connection.config.id);
+        return true;
       } catch (e: unknown) {
         const rawMsg =
           typeof e === 'object' && e !== null && 'message' in e
             ? (e as { message: string }).message
             : String(e);
         const msg = normalizeJupyterConnectionErrorMessage(rawMsg);
-        setError(msg);
+        setError(msg, config.id);
         setServers((prev) => markServerConnectionError(prev, config.id, msg));
+        return false;
       } finally {
         setIsConnecting(false);
       }
@@ -170,6 +183,8 @@ export function useJupyter(): UseJupyterReturn {
       setError(null);
       try {
         const connection = await jupyterHubLogin(config);
+        connection.config.auth_mode = 'tljh';
+        connection.config.hub = { url: config.url, username: config.username };
         saveServerConfig(connection.config);
         setServers((prev) => {
           const existing = prev.findIndex((s) => s.config.id === connection.config.id);
@@ -180,21 +195,23 @@ export function useJupyter(): UseJupyterReturn {
           }
           return [...prev, connection];
         });
-        if (!activeServerId) {
-          setActiveServerId(connection.config.id);
-        }
+        await jupyterSetActive(connection.config.id);
+        setActiveServerId(connection.config.id);
+        return true;
       } catch (e: unknown) {
         const rawMsg =
           typeof e === 'object' && e !== null && 'message' in e
             ? (e as { message: string }).message
             : String(e);
         const msg = normalizeJupyterConnectionErrorMessage(rawMsg);
-        setError(msg);
+        setError(msg, config.id);
+        if (config.id) setServers((prev) => markServerConnectionError(prev, config.id!, msg));
+        return false;
       } finally {
         setIsConnecting(false);
       }
     },
-    [activeServerId]
+    []
   );
 
   const startLocal = useCallback(async () => {
@@ -213,7 +230,7 @@ export function useJupyter(): UseJupyterReturn {
     } catch (e: unknown) {
       const message = typeof e === 'object' && e !== null && 'message' in e
         ? String(e.message) : String(e);
-      setError(message);
+      setError(message, LOCAL_JUPYTER_SERVER_ID);
       setServers((prev) => markServerConnectionError(prev, LOCAL_JUPYTER_SERVER_ID, message));
       return false;
     } finally {
@@ -245,7 +262,7 @@ export function useJupyter(): UseJupyterReturn {
     } catch (e: unknown) {
       const message = typeof e === 'object' && e !== null && 'message' in e
         ? String(e.message) : String(e);
-      setError(message);
+      setError(message, serverId ?? 'new-remote');
       if (serverId) {
         setServers((prev) => markServerConnectionError(prev, serverId, message));
       }
@@ -255,6 +272,84 @@ export function useJupyter(): UseJupyterReturn {
       setIsConnecting(false);
     }
   }, []);
+
+  const connectColab = useCallback(async (req: ColabConnectRequest) => {
+    if (colabConnectPending.current) return false;
+    colabConnectPending.current = true;
+    setIsConnecting(true);
+    setError(null);
+    try {
+      const connection = await jupyterColabConnect(req);
+      setServers((prev) => {
+        if (!prev.some((server) => server.config.id === connection.config.id)) {
+          return [...prev, connection];
+        }
+        return prev.map((server) =>
+          server.config.id === connection.config.id ? connection : server
+        );
+      });
+      setActiveServerId(connection.config.id);
+      try {
+        saveServerConfig(connection.config);
+      } catch (storageError) {
+        console.warn('Failed to save Colab server profile:', storageError);
+      }
+      return true;
+    } catch (e: unknown) {
+      const rawMsg =
+        typeof e === 'object' && e !== null && 'message' in e
+          ? String((e as { message: unknown }).message)
+          : String(e);
+      const message = normalizeJupyterConnectionErrorMessage(rawMsg);
+      setError(message, req.server_id ?? 'new-colab');
+      if (req.server_id) {
+        setServers((prev) => markServerConnectionError(prev, req.server_id!, message));
+      }
+      return false;
+    } finally {
+      colabConnectPending.current = false;
+      setIsConnecting(false);
+    }
+  }, []);
+
+  const unassignColab = useCallback(
+    async (serverId: string) => {
+      const target = servers.find((server) => server.config.id === serverId);
+      try {
+        await jupyterColabUnassign({
+          serverId,
+          endpoint: target?.config.colab?.endpoint,
+          proxy: target?.config.proxy,
+        });
+        setServers((prev) =>
+          prev.map((server) =>
+            server.config.id === serverId
+              ? {
+                  ...server,
+                  status: 'disconnected' as ConnectionStatus,
+                  config: server.config.colab
+                    ? {
+                        ...server.config,
+                        colab: { ...server.config.colab, endpoint: undefined },
+                      }
+                    : server.config,
+                }
+              : server
+          )
+        );
+        if (activeServerId === serverId) {
+          setActiveServerId(null);
+        }
+      } catch (e: unknown) {
+        const msg =
+          typeof e === 'object' && e !== null && 'message' in e
+            ? String((e as { message: unknown }).message)
+            : String(e);
+        setError(msg, serverId);
+      }
+    },
+    [activeServerId, servers]
+  );
 
   const saveConnectionConfig = useCallback(async (
     config: JupyterServerConfig,
@@ -281,7 +376,7 @@ export function useJupyter(): UseJupyterReturn {
       return true;
     } catch (e: unknown) {
       setError(typeof e === 'object' && e !== null && 'message' in e
-        ? String(e.message) : String(e));
+        ? String(e.message) : String(e), config.id);
       return false;
     } finally {
       setIsConnecting(false);
@@ -304,7 +399,7 @@ export function useJupyter(): UseJupyterReturn {
         }
       } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : String(e);
-        setError(msg);
+        setError(msg, serverId);
       }
     },
     [activeServerId]
@@ -322,22 +417,39 @@ export function useJupyter(): UseJupyterReturn {
         await startRemote(savedServer.config.remote_launch, savedServer.config.name, serverId);
         return;
       }
+      if (savedServer.config.colab) {
+        await connectColab({
+          server_id: serverId,
+          name: savedServer.config.name,
+          variant: savedServer.config.colab.variant,
+          accelerator: savedServer.config.colab.accelerator,
+          notebook_hash: savedServer.config.colab.notebook_hash,
+          proxy: savedServer.config.proxy,
+        });
+        return;
+      }
       await connect(savedServer.config, true);
     },
-    [connect, servers, startLocal, startRemote]
+    [connect, connectColab, servers, startLocal, startRemote]
   );
 
   const forget = useCallback(
     async (serverId: string) => {
       try {
-        if (servers.some((server) => server.config.id === serverId && server.config.remote_launch)) {
+        if (
+          servers.some(
+            (server) =>
+              server.config.id === serverId &&
+              (server.config.remote_launch || server.config.colab)
+          )
+        ) {
           await jupyterDisconnect(serverId);
         }
         forgetServerConfig(serverId);
       } catch (e: unknown) {
         const message = typeof e === 'object' && e !== null && 'message' in e
           ? String(e.message) : String(e);
-        setError(message);
+        setError(message, serverId);
         return;
       }
       setServers((prev) => prev.filter((server) => server.config.id !== serverId));
@@ -349,12 +461,13 @@ export function useJupyter(): UseJupyterReturn {
   );
 
   const setActive = useCallback(async (serverId: string) => {
+    setError(null);
     try {
       await jupyterSetActive(serverId);
       setActiveServerId(serverId);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
-      setError(msg);
+      setError(msg, serverId);
     }
   }, []);
 
@@ -388,7 +501,7 @@ export function useJupyter(): UseJupyterReturn {
             ? (e as { message: string }).message
             : String(e);
         const msg = normalizeJupyterConnectionErrorMessage(rawMsg);
-        setError(msg);
+        setError(msg, serverId);
         setServers((prev) => markServerConnectionError(prev, serverId, msg));
       } finally {
         setIsConnecting(false);
@@ -400,10 +513,12 @@ export function useJupyter(): UseJupyterReturn {
   return {
     startLocal,
     startRemote,
+    connectColab,
+    unassignColab,
     servers,
     activeServerId,
     isConnecting,
-    error,
+    issue,
     connect,
     connectHub,
     saveConnectionConfig,

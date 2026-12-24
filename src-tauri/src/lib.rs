@@ -54,6 +54,15 @@ pub fn run() {
             commands::jupyter::jupyter_start_local,
             commands::jupyter::jupyter_start_remote,
             commands::jupyter::jupyter_save_server_credentials,
+            // Google Colab native runtime management
+            commands::jupyter::jupyter_colab_status,
+            commands::jupyter::jupyter_colab_save_client_config,
+            commands::jupyter::jupyter_colab_login,
+            commands::jupyter::jupyter_colab_cancel_login,
+            commands::jupyter::jupyter_colab_logout,
+            commands::jupyter::jupyter_colab_list_runtimes,
+            commands::jupyter::jupyter_colab_connect,
+            commands::jupyter::jupyter_colab_unassign,
             // Jupyter connection management
             commands::jupyter::jupyter_connect,
             commands::jupyter::jupyter_hub_login,

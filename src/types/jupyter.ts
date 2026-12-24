@@ -10,13 +10,52 @@ export interface JupyterServerConfig {
   name: string;
   base_url: string;
   token?: string;
+  /** Frontend profile only. Never persist the Hub password. */
+  auth_mode?: 'token' | 'tljh';
+  hub?: { url: string; username: string };
   proxy?: ProxyConfig;
   remote_launch?: RemoteJupyterLaunch;
+  colab?: ColabServerConfig;
 }
 
 export interface RemoteJupyterLaunch {
   alias: string;
   python: string;
+}
+
+export type ColabVariant = 'DEFAULT' | 'GPU' | 'TPU';
+
+export interface ColabServerConfig {
+  variant: ColabVariant;
+  accelerator?: string;
+  endpoint?: string;
+  notebook_hash?: string;
+}
+
+export interface ColabAuthStatus {
+  signed_in: boolean;
+  email?: string;
+  has_client_config: boolean;
+  client_id_preview?: string;
+  pending: boolean;
+  error?: string;
+}
+
+export interface ColabAssignment {
+  endpoint: string;
+  variant: ColabVariant;
+  accelerator?: string;
+  proxy_url?: string;
+}
+
+export interface ColabConnectRequest {
+  server_id?: string;
+  name?: string;
+  variant: ColabVariant;
+  accelerator?: string;
+  endpoint?: string;
+  notebook_hash?: string;
+  proxy?: ProxyConfig;
 }
 
 export interface JupyterHubLoginConfig {

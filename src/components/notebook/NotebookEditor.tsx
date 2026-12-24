@@ -73,6 +73,7 @@ const nbBtnPrimary =
 interface NotebookEditorProps {
   path: string;
   serverId?: string;
+  inactiveServerFallback?: React.ReactElement | null;
   serverConnection?: ServerConnection;
   isServerConnecting: boolean;
   onReconnectServer?: () => void;
@@ -107,6 +108,7 @@ interface AgentNotebookActionEvent {
 export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   path,
   serverId,
+  inactiveServerFallback,
   serverConnection,
   isServerConnecting,
   onReconnectServer,
@@ -1141,6 +1143,8 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     );
     setIsDirty(true);
   }, [updateCellsSnapshot]);
+
+  if (inactiveServerFallback && !hasLoadedNotebook && (!isServerConnected || loadError)) return inactiveServerFallback;
 
   if (!hasLoadedNotebook && !isServerConnected) {
     const waiting = isServerConnecting || serverConnection?.status === 'connecting' ||

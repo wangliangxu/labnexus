@@ -8,6 +8,10 @@ import type {
   JupyterServerConfig,
   JupyterHubLoginConfig,
   RemoteJupyterLaunch,
+  ColabAuthStatus,
+  ColabAssignment,
+  ColabConnectRequest,
+  ProxyConfig,
   ServerConnection,
   ContentItem,
   KernelInfo,
@@ -71,6 +75,56 @@ export function jupyterSaveServerCredentials(
   proxyPassword?: string
 ): Promise<void> {
   return invoke('jupyter_save_server_credentials', { serverId, token, proxyPassword });
+}
+
+// ─── Google Colab Native Runtime ───────────────────────────────────
+
+export function jupyterColabStatus(): Promise<ColabAuthStatus> {
+  return invoke('jupyter_colab_status');
+}
+
+export function jupyterColabSaveClientConfig(params: {
+  clientId?: string;
+  clientSecret?: string;
+  credentialsJson?: string;
+}): Promise<ColabAuthStatus> {
+  return invoke('jupyter_colab_save_client_config', {
+    clientId: params.clientId,
+    clientSecret: params.clientSecret,
+    credentialsJson: params.credentialsJson,
+  });
+}
+
+export function jupyterColabLogin(proxy?: ProxyConfig): Promise<void> {
+  return invoke('jupyter_colab_login', { proxy });
+}
+
+export function jupyterColabCancelLogin(): Promise<void> {
+  return invoke('jupyter_colab_cancel_login');
+}
+
+export function jupyterColabLogout(): Promise<ColabAuthStatus> {
+  return invoke('jupyter_colab_logout');
+}
+
+export function jupyterColabListRuntimes(proxy?: ProxyConfig): Promise<ColabAssignment[]> {
+  return invoke('jupyter_colab_list_runtimes', { proxy });
+}
+
+export function jupyterColabConnect(req: ColabConnectRequest): Promise<ServerConnection> {
+  return invoke('jupyter_colab_connect', { req });
+}
+
+export function jupyterColabUnassign(params: {
+  serverId?: string;
+  endpoint?: string;
+  proxy?: ProxyConfig;
+}): Promise<void> {
+  return invoke('jupyter_colab_unassign', {
+    serverId: params.serverId,
+    endpoint: params.endpoint,
+    proxy: params.proxy,
+  });
 }
 
 // ─── Contents API ──────────────────────────────────────────────────

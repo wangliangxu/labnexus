@@ -1,3 +1,4 @@
+import { visibleConnectionError } from './hooks/jupyterConnectionState';
 import { localizeStatus, t, useLocale } from './i18n';
 /**
  * LabNexus — Main application entry point.
@@ -74,11 +75,12 @@ function App() {
     servers,
     activeServerId,
     isConnecting,
-    error,
+    issue,
     connect,
     connectHub,
     startLocal,
     startRemote,
+    connectColab,
     saveConnectionConfig,
     clearError,
     disconnect,
@@ -191,6 +193,7 @@ function App() {
     () => tabs.find((tab) => tab.id === activeTabId) ?? null,
     [activeTabId, tabs]
   );
+  const error = visibleConnectionError(issue, viewMode === 'connect' ? editingConfig?.id ?? null : activeServerId);
   const appErrorRecovery = getJupyterConnectionErrorRecovery(error);
   const appErrorMessage = error
     ? normalizeJupyterConnectionErrorMessage(error)
@@ -302,12 +305,12 @@ function App() {
 
   // Auto-switch to explorer view after connection
   const handleConnect = async (config: Parameters<typeof connect>[0]) => {
-    await connect(config);
-    setViewMode('explore');
+    if (await connect(config)) setViewMode('explore');
   };
 
   const handleConnectHub = async (config: Parameters<typeof connectHub>[0]) => {
-    await connectHub(config);
+    if (!await connectHub(config)) return;
+    setEditingConfig(null);
     setViewMode('explore');
   };
 
@@ -584,7 +587,15 @@ function App() {
                         {server.config.name}
                       </div>
                       <div className="server-item__url truncate">
-                        {server.config.remote_launch?.alias ?? server.config.base_url}
+                        {server.config.colab
+                          ? `Colab · ${
+                              server.config.colab.variant === 'DEFAULT'
+                                ? 'CPU'
+                                : server.config.colab.accelerator
+                                  ? `${server.config.colab.variant} (${server.config.colab.accelerator})`
+                                  : server.config.colab.variant
+                            }`
+                          : server.config.remote_launch?.alias ?? server.config.base_url}
                       </div>
                     </div>
                     <div className="server-item__actions">
@@ -674,6 +685,9 @@ function App() {
               onStartRemote={async (launch, name) => {
                 if (await startRemote(launch, name)) setViewMode('explore');
               }}
+              onConnectColab={async (req) => {
+                if (await connectColab(req)) setViewMode('explore');
+              }}
               onBack={editingConfig || activeServer ? () => {
                 setEditingConfig(null);
                 clearError();
@@ -683,6 +697,7 @@ function App() {
             />
           ) : (
             <FileExplorer
+              key={activeServer?.config.id}
               selectedDir={selectedDir}
               onSelectDir={setSelectedDir}
               activeServer={activeServer}
@@ -737,7 +752,7 @@ function App() {
               <AlertTriangle size={13} className="shrink-0" />
               <span>{appErrorMessage}</span>
             </span>
-            {appErrorRecovery.restartUrl && activeServer && (
+            {appErrorRecovery.restartUrl && activeServer && issue?.serverId === activeServer.config.id && (
               <button
                 className="btn btn-sm btn-ghost"
                 onClick={() =>
@@ -809,6 +824,18 @@ function App() {
                   const isCurrent = tab.id === activeTabId;
                   const tabServerId = tab.data?.serverId || activeServerId || undefined;
                   const tabServer = servers.find((server) => server.config.id === tabServerId);
+                  // A tab stays bound to its own server even when browsing another one.
+                  // Preserve loaded editors and offer a way back for failed loads.
+                  const inactiveServerFallback = activeServerId && tabServer && tabServerId !== activeServerId ? (
+                    <div className="flex flex-1 items-center justify-center">
+                      <button className="btn btn-sm btn-ghost" type="button" onClick={() => {
+                        if (tabServer.status === 'connected') void setActive(tabServer.config.id);
+                        else void reconnect(tabServer.config.id);
+                      }}>
+                        {t('Switch to server')} {tabServer.config.name}
+                      </button>
+                    </div>
+                  ) : null;
                   return (
                     <div
                       key={tab.id}
@@ -821,6 +848,7 @@ function App() {
                           key={JSON.stringify([tabServerId, tab.data.path])}
                           path={tab.data.path}
                           serverId={tabServerId}
+                          inactiveServerFallback={inactiveServerFallback}
                           serverConnection={tabServer}
                           isServerConnecting={isConnecting}
                           onReconnectServer={tabServerId && (tabServer || tabServerId === LOCAL_JUPYTER_SERVER_ID)
@@ -846,6 +874,7 @@ function App() {
                         <FileEditor
                           path={tab.data.path}
                           serverId={tabServerId}
+                          inactiveServerFallback={inactiveServerFallback}
                           isActiveTab={isCurrent}
                           onDirtyChange={(dirty) => handleTabDirtyChange(tab.id, dirty)}
                         />
