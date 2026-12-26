@@ -1,6 +1,7 @@
 import { readableError } from '../../utils/agentError';
 import { t, useLocale, localizeStatus } from '../../i18n';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { isTauri } from '@tauri-apps/api/core';
 import {
   Activity, Sparkles, ChevronDown, Database, FileText, GripVertical, History,
@@ -89,6 +90,12 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
     void agentGetConfig(true).then(setAiConfig).catch(() => setAiConfig(null));
     void agentGetMcpConfig().then((config) => setMcpCount(config.servers.filter((server) => server.enabled).length)).catch(() => setMcpCount(0));
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !isTauri()) return;
+    const unlisten = listen('agent:session-title', () => void refreshSessions());
+    return () => { void unlisten.then((stop) => stop()); };
+  }, [isOpen, sessionId]);
 
   useEffect(() => {
     const refresh = () => { if (isTauri()) void agentGetConfig(true).then(setAiConfig).catch(() => {}); };
