@@ -100,6 +100,10 @@ const CellEditorComponent: React.FC<CellEditorProps> = ({
   }, [cell.source]);
 
   const [draftSource, setDraftSource] = useState(externalSourceText);
+  const [inputCollapsed, setInputCollapsed] = useState(false);
+  const [outputCollapsed, setOutputCollapsed] = useState(false);
+  const inputLabel = inputCollapsed ? t('Expand code') : t('Collapse code');
+  const outputLabel = outputCollapsed ? t('Expand output') : t('Collapse output');
   const publishedSource = useRef(externalSourceText);
 
   useEffect(() => {
@@ -406,6 +410,26 @@ const CellEditorComponent: React.FC<CellEditorProps> = ({
         </div>
 
         <div className="notebook-cell__input">
+          {isCode && (
+            <button
+              type="button"
+              className="notebook-cell__marker"
+              title={inputLabel}
+              aria-label={inputLabel}
+              aria-expanded={!inputCollapsed}
+              onClick={() => setInputCollapsed(value => !value)}
+            />
+          )}
+          {isCode && inputCollapsed && (
+            <button
+              type="button"
+              className="notebook-cell__preview"
+              title={inputLabel}
+              onClick={() => setInputCollapsed(false)}
+            >
+              {draftSource.split('\n', 1)[0]} …
+            </button>
+          )}
           {/* Rendered Markdown (JupyterLab style) */}
           {showMarkdownRendered ? (
             <div
@@ -417,6 +441,7 @@ const CellEditorComponent: React.FC<CellEditorProps> = ({
             /* Editor */
             <div
               className="notebook-cell__editor min-w-0"
+              hidden={isCode && inputCollapsed}
               onFocus={onSelect}
               onKeyDownCapture={(event) => {
                 // WebKit can mark candidate confirmation with 229 after compositionend.
@@ -444,7 +469,28 @@ const CellEditorComponent: React.FC<CellEditorProps> = ({
         {/* Outputs */}
         {isCode && cell.outputs && cell.outputs.length > 0 && (
           <div className="notebook-cell__output">
-            <CellOutputView outputs={cell.outputs} />
+            <button
+              type="button"
+              className="notebook-cell__marker"
+              title={outputLabel}
+              aria-label={outputLabel}
+              aria-expanded={!outputCollapsed}
+              onClick={() => setOutputCollapsed(value => !value)}
+            >
+              {outputCollapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
+            </button>
+            {outputCollapsed && (
+              <button
+                type="button"
+                className="notebook-cell__preview"
+                title={outputLabel}
+                aria-label={outputLabel}
+                onClick={() => setOutputCollapsed(false)}
+              >…</button>
+            )}
+            <div hidden={outputCollapsed}>
+              <CellOutputView outputs={cell.outputs} />
+            </div>
           </div>
         )}
       </div>

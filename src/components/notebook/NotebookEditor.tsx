@@ -942,7 +942,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
       const nextCellId = nextCell?.id;
       requestAnimationFrame(() => {
         const element = nextCellId ? cellElementsRef.current.get(nextCellId) : undefined;
-        const editor = element?.querySelector<HTMLElement>('.cm-content');
+        const editor = element?.querySelector<HTMLElement>('.notebook-cell__input .notebook-cell__preview, .cm-content');
         (editor ?? element)?.focus();
       });
     }

@@ -107,7 +107,7 @@ export const CellOutputView: React.FC<CellOutputViewProps> = ({ outputs }) => {
   if (!outputs || outputs.length === 0) return null;
 
   return (
-    <div className="notebook-output-list flex flex-col gap-1 mt-1.5">
+    <div className="notebook-output-list flex flex-col gap-1">
       {outputs.map((out, index) => {
         if (out.output_type === 'stream') {
           const isErr = out.name === 'stderr';
