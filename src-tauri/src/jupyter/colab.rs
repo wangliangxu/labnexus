@@ -181,7 +181,10 @@ pub fn display_name(variant: &str, accelerator: Option<&str>) -> String {
 
 pub fn build_runtime_headers(proxy_token: &str) -> Vec<(String, String)> {
     vec![
-        (COLAB_RUNTIME_TOKEN_HEADER.to_string(), proxy_token.to_string()),
+        (
+            COLAB_RUNTIME_TOKEN_HEADER.to_string(),
+            proxy_token.to_string(),
+        ),
         (
             COLAB_CLIENT_AGENT_HEADER.to_string(),
             COLAB_CLIENT_AGENT_VALUE.to_string(),
@@ -250,10 +253,11 @@ pub fn parse_client_credentials_json(raw: &str) -> Result<ColabClientConfig, App
 }
 
 fn load_saved_client_config() -> Result<Option<ColabClientConfig>, String> {
-    if let Some(raw) = crate::secrets::load_secret(COLAB_KEYCHAIN_SERVICE, COLAB_CLIENT_CONFIG_ACCOUNT)?
+    if let Some(raw) =
+        crate::secrets::load_secret(COLAB_KEYCHAIN_SERVICE, COLAB_CLIENT_CONFIG_ACCOUNT)?
     {
-        let config: ColabClientConfig =
-            serde_json::from_str(&raw).map_err(|e| format!("Corrupted Colab OAuth client config: {e}"))?;
+        let config: ColabClientConfig = serde_json::from_str(&raw)
+            .map_err(|e| format!("Corrupted Colab OAuth client config: {e}"))?;
         if !config.client_id.trim().is_empty() && !config.client_secret.trim().is_empty() {
             return Ok(Some(config));
         }
@@ -319,8 +323,12 @@ pub async fn save_client_config(
     let _guard = STORE_LOCK.lock().await;
     let payload = serde_json::to_string(&config)
         .map_err(|e| AppError::Serialization(format!("Failed to serialize OAuth client: {e}")))?;
-    crate::secrets::save_secret(COLAB_KEYCHAIN_SERVICE, COLAB_CLIENT_CONFIG_ACCOUNT, &payload)
-        .map_err(AppError::JupyterAuth)?;
+    crate::secrets::save_secret(
+        COLAB_KEYCHAIN_SERVICE,
+        COLAB_CLIENT_CONFIG_ACCOUNT,
+        &payload,
+    )
+    .map_err(AppError::JupyterAuth)?;
     drop(_guard);
 
     auth_status().await
@@ -379,10 +387,7 @@ pub async fn cancel_login() {
 }
 
 /// Start a Google OAuth 2.0 PKCE loopback login flow and return the authorization URL to open.
-pub async fn start_login(
-    app: AppHandle,
-    proxy: Option<ProxyConfig>,
-) -> Result<String, AppError> {
+pub async fn start_login(app: AppHandle, proxy: Option<ProxyConfig>) -> Result<String, AppError> {
     let client_config = resolve_client_config()?.ok_or_else(|| {
         AppError::JupyterAuth(
             "Configure a Google OAuth Desktop App Client ID and Secret before signing in to Colab."
@@ -615,9 +620,7 @@ async fn wait_for_oauth_callback(
                 "Invalid OAuth state. Please retry sign-in from LabNexus.",
             )
             .await;
-            return Err(AppError::JupyterAuth(
-                "Google OAuth state mismatch.".into(),
-            ));
+            return Err(AppError::JupyterAuth("Google OAuth state mismatch.".into()));
         }
 
         let Some(code) = code.filter(|value| !value.is_empty()) else {
@@ -796,12 +799,13 @@ struct RawProxyTokenResponse {
 
 fn parse_colab_json<T: serde::de::DeserializeOwned>(body: &str) -> Result<T, AppError> {
     let cleaned = strip_xssi_prefix(body);
-    serde_json::from_str::<T>(cleaned).map_err(|e| {
-        AppError::Serialization(format!("Failed to parse Colab API response: {e}"))
-    })
+    serde_json::from_str::<T>(cleaned)
+        .map_err(|e| AppError::Serialization(format!("Failed to parse Colab API response: {e}")))
 }
 
-pub async fn list_assignments(proxy: Option<&ProxyConfig>) -> Result<Vec<ColabAssignment>, AppError> {
+pub async fn list_assignments(
+    proxy: Option<&ProxyConfig>,
+) -> Result<Vec<ColabAssignment>, AppError> {
     let ssh = SshTunnel::for_proxy(proxy).await?;
     let http = build_http_client(proxy, ssh.as_deref())?;
     let access_token = get_valid_access_token(&http).await?;
@@ -998,9 +1002,11 @@ pub async fn assign_or_attach_runtime(
     })?;
     let proxy_token = match proxy_info.token {
         Some(token) if !token.is_empty() => token,
-        _ => refresh_proxy_token(http, &access_token, &endpoint)
-            .await?
-            .token,
+        _ => {
+            refresh_proxy_token(http, &access_token, &endpoint)
+                .await?
+                .token
+        }
     };
 
     Ok(AssignedRuntime {
@@ -1077,10 +1083,7 @@ pub async fn keep_alive(http: &Client, access_token: &str, endpoint: &str) -> Re
     Ok(())
 }
 
-pub async fn unassign_runtime(
-    endpoint: &str,
-    proxy: Option<&ProxyConfig>,
-) -> Result<(), AppError> {
+pub async fn unassign_runtime(endpoint: &str, proxy: Option<&ProxyConfig>) -> Result<(), AppError> {
     let ssh = SshTunnel::for_proxy(proxy).await?;
     let http = build_http_client(proxy, ssh.as_deref())?;
     let access_token = get_valid_access_token(&http).await?;
@@ -1115,9 +1118,7 @@ pub async fn unassign_runtime(
             .header("Accept", "application/json")
             .send()
             .await
-            .map_err(|e| {
-                AppError::JupyterConnection(format!("Colab unassign POST failed: {e}"))
-            })?;
+            .map_err(|e| AppError::JupyterConnection(format!("Colab unassign POST failed: {e}")))?;
         if !post_res.status().is_success() {
             let status = post_res.status().as_u16();
             let body = post_res.text().await.unwrap_or_default();

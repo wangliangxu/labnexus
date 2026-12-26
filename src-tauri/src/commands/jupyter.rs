@@ -165,7 +165,11 @@ fn resolve_and_persist_server_secrets(config: &mut JupyterServerConfig) -> Resul
     // "success" overwrite the saved credential markers in the frontend.
     restore_saved_secret(&mut config.token, credentials.token, "Jupyter token")?;
     if let Some(proxy) = config.proxy.as_mut() {
-        restore_saved_secret(&mut proxy.password, credentials.proxy_password, "proxy password")?;
+        restore_saved_secret(
+            &mut proxy.password,
+            credentials.proxy_password,
+            "proxy password",
+        )?;
     }
     Ok(())
 }

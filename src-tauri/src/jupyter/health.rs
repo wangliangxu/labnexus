@@ -22,11 +22,10 @@ pub struct ConnectionMonitor(AbortHandle);
 impl ConnectionMonitor {
     pub fn start(state: &AppState, app: AppHandle, connection: &ManagedConnection) -> Option<Self> {
         let is_colab = connection.config.colab.is_some();
-        let is_tunneled = connection
-            .config
-            .proxy
-            .as_ref()
-            .is_some_and(|proxy| matches!(proxy.proxy_type, ProxyType::Ssh | ProxyType::Socks5));
+        let is_tunneled =
+            connection.config.proxy.as_ref().is_some_and(|proxy| {
+                matches!(proxy.proxy_type, ProxyType::Ssh | ProxyType::Socks5)
+            });
         if !is_colab && !is_tunneled {
             return None;
         }
