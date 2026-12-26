@@ -40,6 +40,7 @@ export const zhCN = {
   'Detailed list': '详细列表',
   'Sort by': '排序依据',
   'File name': '文件名',
+  'Created time': '创建时间',
   'Modified time': '修改时间',
   'File size': '文件大小',
   'Sort ascending': '切换为升序',

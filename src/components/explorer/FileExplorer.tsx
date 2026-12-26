@@ -52,7 +52,7 @@ import {
   normalizeExplorerErrorMessage,
 } from './fileExplorerErrors';
 import {
-  fileSize, formatFileSize, modifiedTime, sortDirectoryItems,
+  fileSize, fileTooltip, formatFileSize, modifiedTime, sortDirectoryItems,
   type ExplorerSortKey, type ExplorerGrouping,
   listExpandedDirectories,
   mergeDirectoryItems,
@@ -443,6 +443,15 @@ export function FileExplorer({
     }
   };
 
+  const tooltipDateFormat = useMemo(() => new Intl.DateTimeFormat(locale, {
+    dateStyle: 'medium', timeStyle: 'medium',
+  }), [locale]);
+  const tooltipLabels = {
+    size: t('File size'),
+    created: t('Created time'),
+    modified: t('Modified time'),
+  };
+
   const renderTree = (nodes: TreeNode[], depth = 0) => {
     return sortDirectoryItems(nodes, sortKey, descending, grouping).map((node) => {
       const bytes = detailed ? fileSize(node) : undefined;
@@ -534,7 +543,7 @@ export function FileExplorer({
               </div>
             ) : (
               <>
-                <div className="file-item__name" title={node.path}>
+                <div className="file-item__name" title={fileTooltip(node, tooltipDateFormat, tooltipLabels)}>
                   <div className="truncate">{node.name}</div>
                 </div>
                 {detailed && (

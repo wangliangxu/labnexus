@@ -102,6 +102,21 @@ export function formatFileSize(bytes: number) {
   return `${Number((bytes / 1024 ** index).toFixed(1))} ${units[index]}`;
 }
 
+export function fileTooltip(
+  node: TreeNode,
+  dateFormat: Intl.DateTimeFormat,
+  labels: { size: string; created: string; modified: string }
+): string {
+  const lines = [node.path || node.name];
+  const bytes = fileSize(node);
+  const created = Date.parse(node.created ?? '');
+  const modified = modifiedTime(node);
+  if (bytes !== undefined) lines.push(`${labels.size}: ${formatFileSize(bytes)}`);
+  if (Number.isFinite(created)) lines.push(`${labels.created}: ${dateFormat.format(created)}`);
+  if (modified !== undefined) lines.push(`${labels.modified}: ${dateFormat.format(modified)}`);
+  return lines.join('\n');
+}
+
 export function sortDirectoryItems(
   items: TreeNode[], key: ExplorerSortKey = 'name', descending = false,
   grouping: ExplorerGrouping = 'folders'

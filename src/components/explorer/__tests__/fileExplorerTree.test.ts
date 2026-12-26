@@ -1,4 +1,5 @@
 import {
+  fileTooltip,
   listExpandedDirectories,
   mergeDirectoryItems,
   normalizeContentItems,
@@ -34,6 +35,24 @@ const rawItems = [
 ] as unknown as ContentItem[];
 
 const items = normalizeContentItems(rawItems);
+
+const dates = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'medium' });
+const labels = { size: 'Size', created: 'Created', modified: 'Modified' };
+const tooltipFile: TreeNode = {
+  name: 'script.py', path: 'src/script.py', content_type: 'file', writable: true,
+  size: 0, created: '2026-01-01T00:00:00Z', last_modified: '2026-01-02T12:34:56Z',
+};
+assert(
+  fileTooltip(tooltipFile, dates, labels) === [
+    tooltipFile.path, 'Size: 0 B', `Created: ${dates.format(Date.UTC(2026, 0, 1))}`,
+    `Modified: ${dates.format(Date.UTC(2026, 0, 2, 12, 34, 56))}`,
+  ].join('\n'),
+  'tooltip preserves the path and shows zero size and both timestamps'
+);
+assert(
+  fileTooltip({ ...items[0], size: 100, created: 'invalid' }, dates, labels) === items[0].path,
+  'tooltip omits directory size and unavailable timestamps'
+);
 
 assert(items[0].name === 'notebooks', 'directories sort before files');
 assert(
