@@ -58,6 +58,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   const [isSkillOpen, setIsSkillOpen] = useState(false);
   const [isKnowledgeOpen, setIsKnowledgeOpen] = useState(false);
   const [isTraceOpen, setIsTraceOpen] = useState(false);
+  const autoSelectSession = useRef(true);
   const sessionPickerRef = useRef<HTMLDivElement>(null);
   const moreMenuRef = useRef<HTMLDetailsElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -65,14 +66,15 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
 
   const {
     messages, status, currentStreamingThought, currentStreamingAnswer, activeToolCall, error, sendPrompt,
-    confirmTool, cancelTask, clearHistory, deleteTurn, dismissError,
+    confirmTool, cancelTask, clearHistory, deleteTurn, dismissError, queued, paused, resume, removePrompt,
   } = useAgent(sessionId);
 
   const refreshSessions = async () => {
     try {
       const loaded = await agentListSessions();
       setSessions(loaded);
-      if (sessionId === 'default' && loaded.length > 0 && !loaded.some((session) => session.session_id === sessionId)) {
+      if (autoSelectSession.current && sessionId === 'default' && loaded.length > 0 && !loaded.some((session) => session.session_id === sessionId)) {
+        autoSelectSession.current = false;
         setSessionId(loaded[0].session_id);
       }
     } catch (cause) {
@@ -117,14 +119,14 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, currentStreamingThought, currentStreamingAnswer]);
+  }, [messages, currentStreamingThought, currentStreamingAnswer, isOpen]);
 
   useEffect(() => {
     const input = inputRef.current;
     if (!input) return;
     input.style.height = 'auto';
     input.style.height = `${Math.min(input.scrollHeight, 180)}px`;
-  }, [inputPrompt]);
+  }, [inputPrompt, isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -174,6 +176,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
       const id = `session-${crypto.randomUUID()}`;
       await agentCreateSession(id, t('New Chat'), getWorkspaceContext?.());
       await refreshSessions();
+      autoSelectSession.current = false;
       setSessionId(id);
       setSessionMenuOpen(false);
       setPanelError(null);
@@ -216,9 +219,11 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   };
 
   const handleSend = () => {
-    if (!inputPrompt.trim() || status === 'running') return;
-    void sendPrompt(inputPrompt, buildSelectedContext());
+    if (!inputPrompt.trim()) return;
+    autoSelectSession.current = false;
+    sendPrompt(inputPrompt, buildSelectedContext());
     setInputPrompt('');
+    inputRef.current?.focus();
   };
 
   const startResize = (event: React.MouseEvent) => {
@@ -259,7 +264,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                   <div className="agent-session-menu__list">
                     {sessions.length === 0 && <p className="agent-menu-empty">{t('No saved conversations yet.')}</p>}
                     {sessions.map((session) => (
-                      <button type="button" key={session.session_id} className={session.session_id === sessionId ? 'active' : ''} onClick={() => { setSessionId(session.session_id); setSessionMenuOpen(false); }}>
+                      <button type="button" key={session.session_id} className={session.session_id === sessionId ? 'active' : ''} onClick={() => { autoSelectSession.current = false; setSessionId(session.session_id); setSessionMenuOpen(false); }}>
                         <span>{session.title}</span><small>{formatRelativeTime(session.updated_at)} · {t('{count} messages', { count: session.message_count })}</small>
                       </button>
                     ))}
@@ -363,6 +368,27 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
             <span>{t('Using ChatGPT plan')}</span>
             <button type="button" onClick={() => void agentChatGptManageUsage().catch((cause) => setPanelError(readableError(cause)))}>{t('Manage ChatGPT usage')}</button>
           </div>}
+          {queued.length > 0 && (
+            <section className="agent-queue" aria-label={t('Queued messages')}>
+              <div className="agent-queue__header">
+                <span role="status">{paused
+                  ? t('Queue paused · {count} waiting', { count: queued.length })
+                  : t('{count} queued', { count: queued.length })}</span>
+                {paused && <button type="button" onClick={resume}>{t('Resume queue')}</button>}
+              </div>
+              <ol>
+                {queued.map((item, index) => (
+                  <li key={item.id}>
+                    <span>{index + 1}</span>
+                    <span title={item.prompt}>{item.prompt}</span>
+                    <button type="button" onClick={() => removePrompt(item.id)}
+                      aria-label={t('Remove queued message {number}', { number: index + 1 })}
+                      title={t('Remove from queue')}><X size={13} /></button>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
           <details className="agent-context-options">
             <summary><FileText size={13} /><span>{t('Notebook context')}</span><small>{injectContext ? t('{count} attached', { count: visibleContextChips.length }) : t('Off')}</small><ChevronDown size={12} /></summary>
             <div className="agent-context-options__content">
@@ -380,12 +406,19 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
               if (!shouldSendOnEnter(event.nativeEvent)) return;
               event.preventDefault();
               handleSend();
-            }} placeholder={t('Ask anything about your notebook…')} title={t('Enter to send · Shift+Enter for newline')} disabled={status === 'running'} aria-label={t('Agent prompt')} />
+            }} placeholder={status === 'running' || paused ? t('Add a follow-up…') : t('Ask anything about your notebook…')}
+              title={t('Enter to send · Shift+Enter for newline')} aria-label={t('Agent prompt')} />
             <div className="agent-composer__actions">
               <span>{t('Shift+Enter for a new line')}</span>
-              {status === 'running' ? (
-                <div><button type="button" className="stop" onClick={() => cancelTask(false)} title={t('Stop Agent')}><Square size={14} />{t('Stop')}</button><button type="button" className="interrupt" onClick={() => cancelTask(true)} title={t('Stop Agent and interrupt kernel')}><Zap size={14} /></button></div>
-              ) : <button type="button" className="send" onClick={handleSend} disabled={!inputPrompt.trim()} aria-label={t('Send prompt')}><Send size={15} /></button>}
+              <div>
+                {status === 'running' && <>
+                  <button type="button" className="stop" onClick={() => cancelTask(false)} title={t('Stop Agent')}><Square size={14} />{t('Stop')}</button>
+                  <button type="button" className="interrupt" onClick={() => cancelTask(true)} aria-label={t('Stop Agent and interrupt kernel')} title={t('Stop Agent and interrupt kernel')}><Zap size={14} /></button>
+                </>}
+                {status === 'running' || paused
+                  ? <button type="button" className="send enqueue" onClick={handleSend} disabled={!inputPrompt.trim()}><Send size={13} />{t('Add to queue')}</button>
+                  : <button type="button" className="send" onClick={handleSend} disabled={!inputPrompt.trim()} aria-label={t('Send prompt')}><Send size={15} /></button>}
+              </div>
             </div>
           </div>
         </footer>

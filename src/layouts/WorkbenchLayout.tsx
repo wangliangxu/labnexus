@@ -105,7 +105,7 @@ export function WorkbenchLayout({
 
   return (
     <div
-      className={`workbench ${assistant ? 'workbench--with-assistant' : ''} ${assistantFullscreen ? 'workbench--assistant-fullscreen' : ''}`}
+      className={`workbench ${assistantOpen ? 'workbench--with-assistant' : ''} ${assistantFullscreen ? 'workbench--assistant-fullscreen' : ''}`}
       style={{
         ...(currentPanel ? { '--panel-width': `${panelWidth}px` } : {}),
         '--assistant-width': `${assistantWidth}px`,
@@ -192,7 +192,7 @@ export function WorkbenchLayout({
         {editor}
       </div>
 
-      {assistant && <div className="workbench__assistant">{assistant}</div>}
+      {assistant && <div hidden={!assistantOpen} className="workbench__assistant">{assistant}</div>}
 
       {/* Status Bar */}
       <div className="workbench__statusbar">

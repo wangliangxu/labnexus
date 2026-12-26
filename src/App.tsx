@@ -122,6 +122,11 @@ function App() {
   const [activeTabId, setActiveTabId] = useState(notebookSession.activeTabId);
   const startedNotebookRestore = useRef(false);
   const [isAgentOpen, setIsAgentOpen] = useState<boolean>(false);
+  // Keep the runner mounted after first use so collapsing the panel preserves its queue.
+  const [agentStarted, setAgentStarted] = useState(false);
+  useEffect(() => {
+    if (isAgentOpen) setAgentStarted(true);
+  }, [isAgentOpen]);
   const [agentWidth, setAgentWidth] = useState<number>(() => {
     const saved = Number(localStorage.getItem('labnexus:agent-width'));
     return Number.isFinite(saved) && saved >= 400 ? saved : 500;
@@ -852,11 +857,11 @@ function App() {
         activePanel={activePanel}
         assistantOpen={isAgentOpen}
         assistantWidth={agentWidth}
-        assistantFullscreen={isAgentFullscreen}
-        assistant={isAgentOpen ? (
+        assistantFullscreen={isAgentOpen && isAgentFullscreen}
+        assistant={isAgentOpen || agentStarted ? (
           <Suspense fallback={<ViewFallback />}>
           <AgentChatPanel
-            isOpen
+            isOpen={isAgentOpen}
             onClose={() => {
               setIsAgentOpen(false);
               setIsAgentFullscreen(false);
