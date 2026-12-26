@@ -36,6 +36,25 @@ fn app_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         app_submenu.insert(&about, 0)?;
     }
 
+    // Native Quit terminates the process directly. Route it through the same
+    // close request as the title bar so the editor can finish saving first.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    if let Some(submenu) = menu.items()?.first().and_then(|item| item.as_submenu()) {
+        let Some(tauri::menu::MenuItemKind::Predefined(native_quit)) = submenu.items()?.pop()
+        else {
+            return Ok(menu);
+        };
+        let quit = tauri::menu::MenuItem::with_id(
+            app,
+            "quit-workbench",
+            native_quit.text()?,
+            true,
+            Some("CmdOrCtrl+Q"),
+        )?;
+        submenu.remove(&native_quit)?;
+        submenu.append(&quit)?;
+    }
+
     Ok(menu)
 }
 
@@ -46,7 +65,16 @@ pub fn run() {
         .manage(AppState::new());
 
     #[cfg(desktop)]
-    let builder = builder.menu(app_menu);
+    let builder = builder.menu(app_menu).on_menu_event(|app, event| {
+        use tauri::Manager;
+        if event.id() == "quit-workbench" {
+            if let Some(window) = app.get_webview_window("main") {
+                if let Err(error) = window.close() {
+                    log::error!("Failed to request window close: {error}");
+                }
+            }
+        }
+    });
 
     builder
         .invoke_handler(tauri::generate_handler![

@@ -1,3 +1,4 @@
+import type { EditorHandle } from '../../closeChanges';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import { python } from '@codemirror/lang-python';
@@ -26,6 +27,7 @@ interface FileEditorProps {
   serverId?: string;
   inactiveServerFallback?: React.ReactElement | null;
   isActiveTab?: boolean;
+  ref?: React.Ref<EditorHandle>;
   onDirtyChange?: (isDirty: boolean) => void;
 }
 
@@ -134,6 +136,7 @@ export const FileEditor: React.FC<FileEditorProps> = ({
   serverId,
   inactiveServerFallback,
   isActiveTab = true,
+  ref,
   onDirtyChange,
 }) => {
   const locale = useLocale();
@@ -154,7 +157,7 @@ export const FileEditor: React.FC<FileEditorProps> = ({
   const language = useMemo(() => detectFileLanguage(path, mimeType), [path, mimeType]);
   const canPreview = language === 'markdown' || language === 'svg';
 
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     onDirtyChange?.(isDirty);
   }, [isDirty, onDirtyChange]);
 
@@ -203,7 +206,7 @@ export const FileEditor: React.FC<FileEditorProps> = ({
     void loadFile();
   }, [loadFile]);
 
-  const handleSave = useCallback(async () => {
+  const handleSave = useCallback(async (reportFailure = false) => {
     if (isSaving || !isDirty || isImage) return;
     setIsSaving(true);
     setSaveError(null);
@@ -221,10 +224,13 @@ export const FileEditor: React.FC<FileEditorProps> = ({
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
       setSaveError(msg);
+      if (reportFailure) throw e;
     } finally {
       setIsSaving(false);
     }
   }, [content, isDirty, isImage, isSaving, path, serverId]);
+
+  React.useImperativeHandle(ref, () => ({ isDirty, save: () => handleSave(true) }), [handleSave, isDirty]);
 
   useEffect(() => {
     if (!isActiveTab) return;

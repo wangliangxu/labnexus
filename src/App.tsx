@@ -1,3 +1,6 @@
+import { isTauri } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { pendingChanges, saveChanges, stillDirty, type CloseTarget, type EditorHandle } from './closeChanges';
 import { visibleConnectionError } from './hooks/jupyterConnectionState';
 import { localizeStatus, t, useLocale } from './i18n';
 /**
@@ -93,7 +96,14 @@ function App() {
 
   const [viewMode, setViewMode] = useState<ViewMode>('connect');
   const [editingConfig, setEditingConfig] = useState<JupyterServerConfig | null>(null);
-  const [tabToClose, setTabToClose] = useState<TabItem | null>(null);
+  const [closeTarget, setCloseTarget] = useState<CloseTarget | null>(null);
+  const [closePhase, setClosePhase] = useState<'idle' | 'saving' | 'checking' | 'exiting'>('idle');
+  const [closeError, setCloseError] = useState('');
+  const editors = useRef(new Map<string, EditorHandle>());
+  const editorRef = (id: string) => (editor: EditorHandle | null) => {
+    if (editor) editors.current.set(id, editor);
+    else editors.current.delete(id);
+  };
   const closeTabDialogRef = useRef<HTMLDialogElement>(null);
   const [activePanel, setActivePanel] = useState<PanelId>('explorer');
   const [explorerTrees, setExplorerTrees] = useState<Record<string, TreeNode[]>>({});
@@ -429,10 +439,38 @@ function App() {
     }
   };
 
+  const pending = pendingChanges(tabs, closeTarget);
+  const hasChanges = tabs.some(tab => tab.isDirty);
+  const guardClose = useRef(false);
+  useLayoutEffect(() => {
+    guardClose.current = hasChanges || closeTarget !== null;
+  }, [hasChanges, closeTarget]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    const listener = getCurrentWindow().onCloseRequested(event => {
+      if (!guardClose.current) return;
+      event.preventDefault();
+      // Keep an existing single-tab confirmation scoped to that tab.
+      setCloseTarget(current => current ?? { kind: 'exit' });
+    });
+    return () => { void listener.then(unlisten => unlisten()); };
+  }, []);
+
+  useEffect(() => {
+    if (!hasChanges || isTauri()) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasChanges]);
+
   useEffect(() => {
     const dialog = closeTabDialogRef.current;
-    if (tabToClose && dialog && !dialog.open) dialog.showModal();
-  }, [tabToClose]);
+    if (closeTarget && dialog && !dialog.open) dialog.showModal();
+  }, [closeTarget]);
 
   const closeTab = (id: string) => {
     const index = tabs.findIndex((tab) => tab.id === id);
@@ -443,10 +481,46 @@ function App() {
     }
   };
 
+  const finishClose = () => {
+    if (!closeTarget) return;
+    if (closeTarget.kind === 'tab') {
+      closeTab(closeTarget.id);
+      closeTabDialogRef.current?.close();
+      return;
+    }
+    setClosePhase('exiting');
+    void getCurrentWindow().destroy().catch(error => {
+      setCloseError(String(error));
+      setClosePhase('idle');
+    });
+  };
+
+  const saveBeforeClose = async () => {
+    setClosePhase('saving');
+    setCloseError('');
+    try {
+      await saveChanges(pending, editors.current);
+      setClosePhase('checking');
+    } catch (error) {
+      setCloseError(t('Save failed. {error}', { error: String(error) }));
+      setClosePhase('idle');
+    }
+  };
+
+  // Check the committed editor state again: kernel output can arrive during a save.
+  useEffect(() => {
+    if (closePhase !== 'checking') return;
+    if (!stillDirty(tabs, closeTarget, editors.current)) finishClose();
+    else {
+      setCloseError(t('There are still unsaved changes. Please save again.'));
+      setClosePhase('idle');
+    }
+  }, [closePhase, tabs, closeTarget]);
+
   const handleCloseTab = (id: string) => {
     const target = tabs.find((tab) => tab.id === id);
     if (target?.isDirty) {
-      setTabToClose(target);
+      setCloseTarget({ kind: 'tab', id });
       return;
     }
     closeTab(id);
@@ -856,6 +930,7 @@ function App() {
                             : undefined}
                           isActiveTab={isCurrent}
                           onClose={() => handleCloseTab(tab.id)}
+                          ref={editorRef(tab.id)}
                           onDirtyChange={(dirty) => handleTabDirtyChange(tab.id, dirty)}
                           onSavedAs={handleNotebookSavedAs}
                           onContextChange={handleWorkspaceContextChange}
@@ -876,6 +951,7 @@ function App() {
                           serverId={tabServerId}
                           inactiveServerFallback={inactiveServerFallback}
                           isActiveTab={isCurrent}
+                          ref={editorRef(tab.id)}
                           onDirtyChange={(dirty) => handleTabDirtyChange(tab.id, dirty)}
                         />
                       )}
@@ -902,26 +978,33 @@ function App() {
         ref={closeTabDialogRef}
         className="workbench-dialog"
         aria-labelledby="close-tab-dialog-message"
-        onClose={() => setTabToClose(null)}
+        onCancel={event => { if (closePhase !== 'idle') event.preventDefault(); }}
+        onClose={() => {
+          setCloseTarget(null);
+          setCloseError('');
+          setClosePhase('idle');
+        }}
       >
-        {tabToClose && (
+        {closeTarget && (
           <>
             <p id="close-tab-dialog-message">
-              {t('"{name}" has unsaved changes. Close without saving?', { name: tabToClose.title })}
+              {closeTarget.kind === 'exit' ? t('Save changes before quitting?') : t('Save changes before closing?')}
             </p>
-            <div className="workbench-dialog__actions">
-              <button type="button" className="btn btn-ghost" autoFocus onClick={() => closeTabDialogRef.current?.close()}>
+            <ul className="mt-3 max-h-48 overflow-auto break-all text-sm">
+              {pending.map(tab => <li key={tab.id}>{tab.data?.path || tab.title}</li>)}
+            </ul>
+            {closeError && <p role="alert" className="mt-2 break-words text-sm text-nb-error-text">{closeError}</p>}
+            <div className="workbench-dialog__actions flex-wrap">
+              <button type="button" className="btn btn-ghost" autoFocus disabled={closePhase !== 'idle'}
+                onClick={() => closeTabDialogRef.current?.close()}>
                 {t('Cancel')}
               </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  closeTab(tabToClose.id);
-                  closeTabDialogRef.current?.close();
-                }}
-              >
-                {t('Close without saving')}
+              <button type="button" className="btn btn-ghost" disabled={closePhase !== 'idle'} onClick={finishClose}>
+                {closeTarget.kind === 'exit' ? t('Quit without saving') : t('Close without saving')}
+              </button>
+              <button type="button" className="btn btn-primary" disabled={closePhase !== 'idle'} onClick={saveBeforeClose}>
+                {closePhase === 'saving' ? t('Saving...') :
+                  closeTarget.kind === 'exit' ? t('Save all and quit') : t('Save and close')}
               </button>
             </div>
           </>

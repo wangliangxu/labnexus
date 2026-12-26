@@ -1,3 +1,4 @@
+import type { EditorHandle } from '../../closeChanges';
 import { t } from '../../i18n';
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
@@ -79,6 +80,7 @@ interface NotebookEditorProps {
   onReconnectServer?: () => void;
   isActiveTab?: boolean;
   onClose?: () => void;
+  ref?: React.Ref<EditorHandle>;
   onDirtyChange?: (isDirty: boolean) => void;
   onSavedAs: (notebook: ContentItem, serverId?: string) => void;
   onContextChange?: (ctx: AgentChatContext) => void;
@@ -113,6 +115,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   isServerConnecting,
   onReconnectServer,
   isActiveTab = true,
+  ref,
   onDirtyChange,
   onSavedAs,
   onContextChange,
@@ -167,7 +170,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   // Extract notebook filename from path
   const notebookName = path.split('/').pop() || path;
 
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     onDirtyChange?.(isDirty);
   }, [isDirty, onDirtyChange]);
 
@@ -558,6 +561,8 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   }, [flushPendingOutputs, flushSourceCommits, nbMetadata, path, serverId, isDirty]);
 
   const handleSave = useCallback(() => saveNotebook(), [saveNotebook]);
+
+  React.useImperativeHandle(ref, () => ({ isDirty, save: handleSave }), [handleSave, isDirty]);
 
   const openSaveAs = useCallback(() => {
     const dialog = saveAsDialogRef.current;
