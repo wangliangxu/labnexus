@@ -42,7 +42,6 @@ function renderTabIcon(tab: TabItem) {
         size={13}
         strokeWidth={1.8}
         className="shrink-0"
-        style={{ color: 'var(--color-primary)' }}
       />
     );
   }
@@ -117,12 +116,13 @@ export function WorkbenchTabs({
           return (
             <div
               key={tab.id}
+              aria-current={isActive ? 'page' : undefined}
               onClick={() => onSelectTab(tab.id)}
               className="group relative flex items-center gap-1.5 px-2.5 h-[30px] rounded-t-[5px] text-xs font-medium cursor-pointer transition-all border-t-2 shrink-0 max-w-[200px]"
               style={{
-                background: isActive ? 'var(--bg-editor)' : 'transparent',
-                color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
-                borderTopColor: isActive ? 'var(--color-primary)' : 'transparent',
+                background: isActive ? 'var(--bg-selected)' : 'transparent',
+                color: isActive ? 'var(--text-link)' : 'var(--text-secondary)',
+                borderTop: isActive ? '2px solid var(--color-primary)' : '2px solid transparent',
                 borderLeft: isActive ? '1px solid var(--border-subtle)' : '1px solid transparent',
                 borderRight: isActive ? '1px solid var(--border-subtle)' : '1px solid transparent',
               }}
@@ -132,7 +132,7 @@ export function WorkbenchTabs({
               {renderTabIcon(tab)}
 
               {/* Title */}
-              <span className="truncate min-w-[36px] leading-none">{title}</span>
+              <span className={`truncate min-w-[36px] leading-none ${isActive ? 'font-bold' : ''}`}>{title}</span>
 
               {/* Dirty Indicator / Close Button */}
               <div className="relative flex items-center justify-center w-4 h-4 shrink-0 ml-0.5">
