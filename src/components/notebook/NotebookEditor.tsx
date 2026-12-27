@@ -28,6 +28,7 @@ import {
   type NotebookZoomAction,
 } from './notebookZoom';
 import { scrollToNotebookHeading } from './scrollToNotebookHeading';
+import { useNotebookViewport } from './useNotebookViewport';
 import { CellEditor } from './CellEditor';
 import {
   createNotebookCell,
@@ -152,6 +153,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   const [loadAttempt, setLoadAttempt] = useState(0);
   const isServerConnected = serverConnection?.status === 'connected';
   const hasLoadedNotebook = lookup !== null && lookup.path === path && lookup.serverId === serverId;
+  const scrollRef = useNotebookViewport(isActiveTab && hasLoadedNotebook);
   const [activeCellIndex, setActiveCellIndex] = useState<number>(0);
   const [executingCellIds, setExecutingCellIds] = useState<string[]>([]);
   const [runCurrentCellShortcut, setRunCurrentCellShortcut] = useState(
@@ -1319,7 +1321,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
         scale: notebookZoom / 100,
         onPinch: isActiveTab ? applyPinchZoom : null,
       }}>
-        <div className="notebook-scroll flex-1 min-h-0 overflow-auto">
+        <div ref={scrollRef} className="notebook-scroll flex-1 min-h-0 overflow-auto">
           <div
             className="w-full max-w-[var(--notebook-content-max-width,1180px)] mx-auto px-7 pt-[22px] max-[760px]:px-2.5 max-[760px]:pt-3.5"
             style={{ zoom: notebookZoom / 100 }}
