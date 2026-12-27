@@ -52,7 +52,8 @@ export function TerminalPanel({ serverId, terminalName, onClose }: TerminalPanel
   });
 
   useEffect(() => {
-    if (!containerRef.current) return;
+    const container = containerRef.current;
+    if (!container) return;
 
     // Initialize xterm.js
     const term = new Terminal({
@@ -65,8 +66,13 @@ export function TerminalPanel({ serverId, terminalName, onClose }: TerminalPanel
 
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
-    term.open(containerRef.current);
-    fitAddon.fit();
+    term.open(container);
+    const fitWhenVisible = () => {
+      // Hidden tabs have no layout. Fitting them can reflow the prompt at a smaller width
+      // and send that temporary size to the shell.
+      if (container.clientWidth && container.clientHeight) fitAddon.fit();
+    };
+    fitWhenVisible();
 
     termRef.current = term;
 
@@ -85,9 +91,8 @@ export function TerminalPanel({ serverId, terminalName, onClose }: TerminalPanel
     term.onResize(({ rows, cols }) => {
       void resize(rows, cols);
     });
-    const observer = new ResizeObserver(() => fitAddon.fit());
-
-    observer.observe(containerRef.current);
+    const observer = new ResizeObserver(fitWhenVisible);
+    observer.observe(container);
 
     return () => {
       observer.disconnect();
