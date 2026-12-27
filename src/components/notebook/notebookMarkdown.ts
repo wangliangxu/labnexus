@@ -12,6 +12,24 @@ function renderMath({ text, displayMode }: Tokens.Generic): string {
 }
 
 const markdown = new Marked({ gfm: true, breaks: true }, markedCjkFriendly(), {
+  // Only top-level tokens correspond to source lines in the notebook TOC.
+  hooks: {
+    processAllTokens(tokens) {
+      let line = 0;
+      for (const token of tokens) {
+        if (token.type === 'heading') Object.assign(token, { sourceLine: line });
+        line += token.raw.split('\n').length - 1;
+      }
+      return tokens;
+    },
+  },
+  renderer: {
+    heading(token) {
+      const { depth, tokens, sourceLine } = token as Tokens.Heading & { sourceLine?: number };
+      if (sourceLine === undefined) return false;
+      return `<h${depth} class="nb-heading-line-${sourceLine}">${this.parser.parseInline(tokens)}</h${depth}>\n`;
+    },
+  },
   extensions: [
     {
       name: 'displayMath',

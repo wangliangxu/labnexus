@@ -27,6 +27,7 @@ import {
   notebookZoomShortcut,
   type NotebookZoomAction,
 } from './notebookZoom';
+import { scrollToNotebookHeading } from './scrollToNotebookHeading';
 import { CellEditor } from './CellEditor';
 import {
   createNotebookCell,
@@ -124,6 +125,8 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   tocScrollRequest,
   onTocChange,
 }) => {
+  const cancelTocScroll = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => cancelTocScroll.current?.(), [tocScrollRequest]);
   const handledTocRequest = useRef<NotebookTocScrollRequest | null>(null);
   const [cells, setCells] = useState<Cell[]>([]);
   const [nbMetadata, setNbMetadata] = useState<Record<string, any>>({});
@@ -417,7 +420,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     handledTocRequest.current = tocScrollRequest;
     setActiveCellIndex(heading.cellIndex);
     setCursorPosition({ cellIndex: heading.cellIndex, line: heading.line });
-    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    cancelTocScroll.current = scrollToNotebookHeading(target, heading.line);
   }, [tocOwnerId, tocScrollRequest, tocHeadings, hidingSections, revealCell]);
 
   const extractCellLastError = useCallback((cell?: Cell): string | undefined => {
@@ -1329,7 +1332,6 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
                   className="notebook-cell-row"
                   data-drop-edge={dropHint?.id === cellId ? (dropHint.after ? 'bottom' : 'top') : undefined}
                   hidden={hidingSections.has(idx)}
-                  style={{ scrollMarginTop: '48px' }}
                   ref={(element) => {
                     if (element) {
                       cellElementsRef.current.set(cellId, element);
@@ -1438,6 +1440,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
 
             <div className="h-20" />
           </div>
+          <div className="notebook-scroll-spacer" aria-hidden="true" />
         </div>
       </NotebookZoomContext.Provider>
     </div>

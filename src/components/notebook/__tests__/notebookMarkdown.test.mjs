@@ -7,10 +7,10 @@ const source = '\n## A\n#### **B**\n```\n# comment\n```\n### C';
 const headings = extractNotebookToc([{ cell_type: 'markdown', source }]);
 assert.deepEqual(headings.map(h => h.number), ['1', '1.1', '1.2']);
 const numbered = renderNotebookMarkdown(source, headings);
-assert.match(numbered, /<h4>1\.1 <strong>B<\/strong><\/h4>/);
-assert.match(numbered, /<h3>1\.2 C<\/h3>/);
+assert.match(numbered, /<h4 class="nb-heading-line-2">1\.1 <strong>B<\/strong><\/h4>/);
+assert.match(numbered, /<h3 class="nb-heading-line-6">1\.2 C<\/h3>/);
 assert.match(numbered, /<code># comment/);
-assert.match(renderNotebookMarkdown(source), /<h2>A<\/h2>/);
+assert.match(renderNotebookMarkdown(source), /<h2 class="nb-heading-line-1">A<\/h2>/);
 
 const intro = renderNotebookMarkdown('第一版**融合多维空间先验的模型（`SP-Graphormer-Mig v1`）**的完整输入。');
 assert.match(intro, /第一版<strong>融合多维空间先验的模型（<code>SP-Graphormer-Mig v1<\/code>）<\/strong>的完整输入/);
@@ -45,3 +45,8 @@ assert.doesNotMatch(literals, /class="katex"/);
 const invalid = renderNotebookMarkdown(String.raw`$\frac{1$ 后面还有 $x$`);
 assert.match(invalid, /katex-error/);
 assert.match(invalid, /class="katex"/);
+
+const repeated = '## Same\r\n\r\n> ## Quoted\r\n\r\n## Same';
+const rendered = renderNotebookMarkdown(repeated);
+assert.match(rendered, /<h2 class="nb-heading-line-0">Same<\/h2>/);
+assert.match(rendered, /<h2 class="nb-heading-line-4">Same<\/h2>/);
