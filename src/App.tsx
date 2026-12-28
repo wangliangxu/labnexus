@@ -46,6 +46,7 @@ import { FileExplorer } from './components/explorer/FileExplorer';
 import { insertExplorerFile, type TreeNode } from './components/explorer/fileExplorerTree';
 import { StatusBar } from './components/common/StatusBar';
 import { WelcomeScreen } from './components/common/WelcomeScreen';
+import { moveAcross, resolveSplit, splitRight, type Split } from './editorGroups';
 import { WorkbenchTabs, type TabItem } from './components/common/WorkbenchTabs';
 import { NotebookTocPanel } from './components/notebook/NotebookTocPanel';
 import { TerminalSelector } from './components/terminal/TerminalSelector';
@@ -120,6 +121,21 @@ function App() {
   ));
   const [tabs, setTabs] = useState<TabItem[]>(notebookSession.tabs);
   const [activeTabId, setActiveTabId] = useState(notebookSession.activeTabId);
+  const [groupState, setGroupState] = useState<Split | null>(null);
+  const [leftWidth, setLeftWidth] = useState(50);
+  const split = useMemo(() => resolveSplit(tabs, activeTabId, groupState), [tabs, activeTabId, groupState]);
+  useLayoutEffect(() => {
+    if (split !== groupState) setGroupState(split);
+  }, [split, groupState]);
+
+  const selectOpenedTab = (id: string, openRight = split?.right === activeTabId) => {
+    if (openRight && !tabs.some(tab => tab.id === id)) {
+      setGroupState(prev => prev && !prev.rightIds.includes(id)
+        ? { ...prev, rightIds: [...prev.rightIds, id] } : prev);
+    }
+    setActiveTabId(id);
+  };
+
   const startedNotebookRestore = useRef(false);
   const [isAgentOpen, setIsAgentOpen] = useState<boolean>(false);
   // Keep the runner mounted after first use so collapsing the panel preserves its queue.
@@ -341,7 +357,7 @@ function App() {
   const handleFileOpen = (path: string, type: string, boundServerId = activeServerId || undefined) => {
     const tab = createFileTab(path, type, boundServerId);
     setTabs((prev) => prev.some((existing) => existing.id === tab.id) ? prev : [...prev, tab]);
-    setActiveTabId(tab.id);
+    selectOpenedTab(tab.id);
   };
 
   const handleNotebookSavedAs = (notebook: ContentItem, serverId?: string) => {
@@ -376,6 +392,10 @@ function App() {
             : tab
         )
       );
+      setGroupState(prev => {
+        const rename = (id: string) => id === oldTabId ? newTabId : id;
+        return prev && { left: rename(prev.left), right: rename(prev.right), rightIds: prev.rightIds.map(rename) };
+      });
       setActiveTabId((prev) => (prev === oldTabId ? newTabId : prev));
     },
     [activeServerId]
@@ -415,7 +435,7 @@ function App() {
   );
 
   // Open terminal in a tab
-  const handleOpenTerminal = (name: string) => {
+  const handleOpenTerminal = (name: string, openRight = split?.right === activeTabId) => {
     const boundServerId = activeServerId || undefined;
     const tabId = boundServerId ? `${boundServerId}:term-${name}` : `term-${name}`;
     setTabs((prev) => {
@@ -431,14 +451,14 @@ function App() {
         },
       ];
     });
-    setActiveTabId(tabId);
+    selectOpenedTab(tabId, openRight);
   };
 
   // Create and open new terminal
-  const handleNewTerminal = async () => {
+  const handleNewTerminal = async (openRight = split?.right === activeTabId) => {
     try {
       const newTerm = await jupyterCreateTerminal(activeServerId || undefined, selectedDir);
-      handleOpenTerminal(newTerm.name);
+      handleOpenTerminal(newTerm.name, openRight);
     } catch (err) {
       console.error('Failed to create terminal:', err);
     }
@@ -482,7 +502,10 @@ function App() {
     if (index === -1) return;
     setTabs((prev) => prev.filter((tab) => tab.id !== id));
     if (activeTabId === id) {
-      setActiveTabId(tabs[index + 1]?.id ?? tabs[index - 1]?.id ?? null);
+      const peers = tabs.filter(tab => split?.rightIds.includes(tab.id) === split?.rightIds.includes(id));
+      const position = peers.findIndex(tab => tab.id === id);
+      setActiveTabId(peers[position + 1]?.id ?? peers[position - 1]?.id ??
+        (split ? (split.left === id ? split.right : split.left) : null));
     }
   };
 
@@ -876,14 +899,54 @@ function App() {
         ) : undefined}
         onPanelChange={handlePanelChange}
         editor={
-          <div className="app-editor-shell">
-            <WorkbenchTabs
-              tabs={tabs}
-              activeTabId={activeTabId}
-              onSelectTab={setActiveTabId}
-              onCloseTab={handleCloseTab}
-              onNewTerminal={handleNewTerminal}
-            />
+          <div className="app-editor-shell" style={{
+            gridTemplateColumns: split ? `minmax(0, ${leftWidth}fr) 5px minmax(0, ${100 - leftWidth}fr)` : 'minmax(0, 1fr)',
+          }}>
+            {(split ? [split.left, split.right] : [activeTabId]).map((selected, index) => {
+              const group = split ? tabs.filter(tab => split.rightIds.includes(tab.id) === (index === 1)) : tabs;
+              return (
+                <WorkbenchTabs
+                  key={index}
+                  tabs={group}
+                  activeTabId={selected}
+                  focused={selected === activeTabId}
+                  side={split ? (index ? 'right' : 'left') : undefined}
+                  onSelectTab={setActiveTabId}
+                  onCloseTab={handleCloseTab}
+                  onNewTerminal={() => void handleNewTerminal(index === 1)}
+                  onMove={selected && group.length > 1 ? () => {
+                    setGroupState(split ? moveAcross(split, selected) : splitRight(tabs, selected));
+                    setActiveTabId(selected);
+                  } : undefined}
+                  onMerge={split && selected ? () => {
+                    setActiveTabId(selected);
+                    setGroupState(null);
+                  } : undefined}
+                />
+              );
+            })}
+            {split && (
+              <div className="app-editor-divider" role="separator" aria-orientation="vertical"
+                aria-label={t('Resize editors')} tabIndex={0} aria-valuenow={Math.round(leftWidth)}
+                aria-valuemin={20} aria-valuemax={80}
+                onPointerDown={event => {
+                  event.preventDefault();
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                }}
+                onPointerMove={event => {
+                  if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                  const bounds = event.currentTarget.parentElement!.getBoundingClientRect();
+                  setLeftWidth(Math.max(20, Math.min(80, 100 * (event.clientX - bounds.left) / bounds.width)));
+                }}
+                onDoubleClick={() => setLeftWidth(50)}
+                onKeyDown={event => {
+                  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                    event.preventDefault();
+                    setLeftWidth(Math.max(20, Math.min(80, leftWidth + (event.key === 'ArrowLeft' ? -5 : 5))));
+                  }
+                }}
+              />
+            )}
             <div className="app-editor-content">
               {tabs.length === 0 ? (
                 <WelcomeScreen
@@ -901,6 +964,7 @@ function App() {
               ) : (
                 tabs.map((tab) => {
                   const isCurrent = tab.id === activeTabId;
+                  const visible = isCurrent || split?.left === tab.id || split?.right === tab.id;
                   const tabServerId = tab.data?.serverId || activeServerId || undefined;
                   const tabServer = servers.find((server) => server.config.id === tabServerId);
                   // A tab stays bound to its own server even when browsing another one.
@@ -919,7 +983,9 @@ function App() {
                     <div
                       key={tab.id}
                       className="app-editor-tab"
-                      style={{ display: isCurrent ? 'flex' : 'none' }}
+                      style={{ display: visible ? 'flex' : 'none', gridColumn: split?.right === tab.id ? 3 : 1 }}
+                      onPointerDownCapture={() => { if (!isCurrent) setActiveTabId(tab.id); }}
+                      onFocusCapture={() => { if (visible && !isCurrent) setActiveTabId(tab.id); }}
                     >
                       <Suspense fallback={<ViewFallback />}>
                       {tab.type === 'notebook' ? (
@@ -933,6 +999,7 @@ function App() {
                           onReconnectServer={tabServerId && (tabServer || tabServerId === LOCAL_JUPYTER_SERVER_ID)
                             ? () => { void reconnect(tabServerId); }
                             : undefined}
+                          isVisible={visible}
                           isActiveTab={isCurrent}
                           onClose={() => handleCloseTab(tab.id)}
                           ref={editorRef(tab.id)}

@@ -81,6 +81,7 @@ interface NotebookEditorProps {
   isServerConnecting: boolean;
   onReconnectServer?: () => void;
   isActiveTab?: boolean;
+  isVisible?: boolean;
   onClose?: () => void;
   ref?: React.Ref<EditorHandle>;
   onDirtyChange?: (isDirty: boolean) => void;
@@ -117,6 +118,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   isServerConnecting,
   onReconnectServer,
   isActiveTab = true,
+  isVisible = isActiveTab,
   ref,
   onDirtyChange,
   onSavedAs,
@@ -153,7 +155,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
   const [loadAttempt, setLoadAttempt] = useState(0);
   const isServerConnected = serverConnection?.status === 'connected';
   const hasLoadedNotebook = lookup !== null && lookup.path === path && lookup.serverId === serverId;
-  const scrollRef = useNotebookViewport(isActiveTab && hasLoadedNotebook);
+  const scrollRef = useNotebookViewport(isVisible && hasLoadedNotebook);
   const [activeCellIndex, setActiveCellIndex] = useState<number>(0);
   const [executingCellIds, setExecutingCellIds] = useState<string[]>([]);
   const [runCurrentCellShortcut, setRunCurrentCellShortcut] = useState(

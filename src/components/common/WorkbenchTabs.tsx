@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { t } from '../../i18n';
 /**
  * WorkbenchTabs — Multi-tab navigation bar for IDE workspace.
@@ -6,6 +7,10 @@ import { t } from '../../i18n';
 
 import {
   BookOpen,
+  Columns2,
+  PanelRightClose,
+  PanelLeftClose,
+  PanelsTopLeft,
   Terminal,
   Settings,
   FileCode,
@@ -32,6 +37,10 @@ interface WorkbenchTabsProps {
   activeTabId: string | null;
   onSelectTab: (id: string) => void;
   onCloseTab: (id: string) => void;
+  focused?: boolean;
+  side?: 'left' | 'right';
+  onMove?: () => void;
+  onMerge?: () => void;
   onNewTerminal?: () => void;
 }
 
@@ -93,13 +102,23 @@ export function WorkbenchTabs({
   onSelectTab,
   onCloseTab,
   onNewTerminal,
+  focused = true, side, onMove, onMerge,
 }: WorkbenchTabsProps) {
+  const selectedTab = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    selectedTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeTabId, side]);
   if (tabs.length === 0) return null;
+  const MoveIcon = !side ? Columns2 : side === 'left' ? PanelRightClose : PanelLeftClose;
+  const moveLabel = !side ? t('Split editor right') : side === 'left' ? t('Move tab right') : t('Move tab left');
 
   return (
     <div
       className="flex items-center justify-between w-full h-[34px] px-1.5 select-none overflow-x-auto no-scrollbar shrink-0"
       style={{
+        gridColumn: side === 'right' ? 3 : 1,
+        gridRow: 1,
+        minWidth: 0,
         background: 'var(--bg-sidebar)',
         borderBottom: '1px solid var(--border-default)',
       }}
@@ -116,13 +135,14 @@ export function WorkbenchTabs({
           return (
             <div
               key={tab.id}
+              ref={isActive ? selectedTab : undefined}
               aria-current={isActive ? 'page' : undefined}
               onClick={() => onSelectTab(tab.id)}
               className="group relative flex items-center gap-1.5 px-2.5 h-[30px] rounded-t-[5px] text-xs font-medium cursor-pointer transition-all border-t-2 shrink-0 max-w-[200px]"
               style={{
                 background: isActive ? 'var(--bg-selected)' : 'transparent',
                 color: isActive ? 'var(--text-link)' : 'var(--text-secondary)',
-                borderTop: isActive ? '2px solid var(--color-primary)' : '2px solid transparent',
+                borderTop: isActive && focused ? '2px solid var(--color-primary)' : '2px solid transparent',
                 borderLeft: isActive ? '1px solid var(--border-subtle)' : '1px solid transparent',
                 borderRight: isActive ? '1px solid var(--border-subtle)' : '1px solid transparent',
               }}
@@ -168,6 +188,18 @@ export function WorkbenchTabs({
 
       {/* Toolbar actions on right */}
       <div className="flex items-center gap-1 px-1.5 shrink-0">
+        {onMove && (
+          <button type="button" title={moveLabel} aria-label={moveLabel} onClick={onMove}
+            className="p-1 rounded-sm hover:bg-nb-btn-hover cursor-pointer">
+            <MoveIcon size={15} />
+          </button>
+        )}
+        {onMerge && (
+          <button type="button" title={t('Merge tabs')} aria-label={t('Merge tabs')} onClick={onMerge}
+            className="p-1 rounded-sm hover:bg-nb-btn-hover cursor-pointer">
+            <PanelsTopLeft size={15} />
+          </button>
+        )}
         {onNewTerminal && (
           <button
             type="button"
@@ -178,7 +210,7 @@ export function WorkbenchTabs({
           >
             <Plus size={12} strokeWidth={2} />
             <Terminal size={12} strokeWidth={1.8} />
-            <span className="text-[11px] font-medium">{t('Terminal')}</span>
+            {!side && <span className="text-[11px] font-medium">{t('Terminal')}</span>}
           </button>
         )}
       </div>

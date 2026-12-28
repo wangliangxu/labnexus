@@ -271,10 +271,22 @@ body {
  * Tailwind build. Keep the editor tab chain explicitly bounded so nested
  * notebook and terminal scroll containers receive a real height.
  * ──────────────────────────────────────────────────────────────────── */
+.app-editor-divider {
+  grid-area: 1 / 2 / 3 / 3;
+  z-index: 1;
+  cursor: col-resize;
+  touch-action: none;
+  background: var(--border-default);
+}
+
+.app-editor-divider:is(:hover, :active, :focus-visible) {
+  background: var(--color-primary);
+}
+
 .app-editor-shell {
-  display: flex;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   flex: 1 1 0%;
-  flex-direction: column;
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -285,8 +297,10 @@ body {
 
 .app-editor-content {
   position: relative;
-  display: flex;
-  flex: 1 1 0%;
+  grid-area: 2 / 1 / 3 / -1;
+  display: grid;
+  grid-template-columns: inherit;
+  grid-template-rows: minmax(0, 1fr);
   width: 100%;
   min-width: 0;
   min-height: 0;
@@ -300,6 +314,7 @@ body {
 }
 
 .app-editor-tab {
+  grid-row: 1;
   width: 100%;
   height: 100%;
   min-width: 0;
