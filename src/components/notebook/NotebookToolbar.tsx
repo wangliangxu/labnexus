@@ -69,7 +69,6 @@ const tbBtnStyle: React.CSSProperties = {
   lineHeight: 1,
   whiteSpace: 'nowrap',
   cursor: 'pointer',
-  transition: 'all 150ms ease',
 };
 
 const tbBtnPrimaryStyle: React.CSSProperties = {
@@ -125,38 +124,48 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
 }) => {
   const toolbarRef = React.useRef<HTMLDivElement>(null);
   const locale = getLocale();
+  // Execution and edits change indicators, but never the space reserved for them.
+  const statusLayout = status === 'idle' || status === 'busy' ? 'connected' : status;
   React.useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar) return;
+    let measuredWidth = 0;
     const fit = () => {
+      const width = toolbar.clientWidth;
+      if (!width || width === measuredWidth) return;
+      measuredWidth = width;
       // Measure the full row, including translated labels and the current kernel.
       toolbar.removeAttribute('data-compact');
-      toolbar.toggleAttribute('data-compact', toolbar.scrollWidth > toolbar.clientWidth);
+      toolbar.toggleAttribute('data-compact', toolbar.scrollWidth > width);
     };
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(toolbar);
     return () => observer.disconnect();
-  }, [locale, notebookName, kernelName, kernelSpecs, defaultKernelName, status,
-    isConnecting, isDirty, zoom, Boolean(onClearOutputs)]);
+  }, [locale, notebookName, kernelName, kernelSpecs, defaultKernelName, statusLayout,
+    isConnecting, zoom, Boolean(onClearOutputs)]);
 
   const CellTypeIcon = activeCellType === 'code' ? Code2 : activeCellType === 'markdown' ? FileText : AlignLeft;
   const getStatusBadge = () => {
     switch (status) {
       case 'idle':
+      case 'busy': {
+        const busy = status === 'busy';
+        const label = busy ? t('Busy') : t('Idle');
         return (
-          <span role="img" aria-label={t('Idle')} title={t('Idle')} style={{ ...badgeStyle, color: 'var(--color-nb-status-idle)' }}>
-            <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'currentColor' }} />
-            <span className="nb-toolbar-label">{t('Idle')}</span>
+          <span role="img" aria-label={label} title={label}
+            style={{ ...badgeStyle, color: busy ? 'var(--color-nb-status-busy)' : 'var(--color-nb-status-idle)' }}>
+            <span className="inline-grid w-[13px] h-[13px] place-items-center">
+              {busy ? <Loader2 size={13} className="animate-spin" /> :
+                <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'currentColor' }} />}
+            </span>
+            <span className="nb-toolbar-label inline-grid" aria-hidden="true">
+              <span style={{ gridArea: '1 / 1', visibility: busy ? 'hidden' : 'visible' }}>{t('Idle')}</span>
+              <span style={{ gridArea: '1 / 1', visibility: busy ? 'visible' : 'hidden' }}>{t('Busy')}</span>
+            </span>
           </span>
         );
-      case 'busy':
-        return (
-          <span role="img" aria-label={t('Busy')} title={t('Busy')} style={{ ...badgeStyle, color: 'var(--color-nb-status-busy)' }}>
-            <Loader2 size={13} className="animate-spin" />
-            <span className="nb-toolbar-label">{t('Busy')}</span>
-          </span>
-        );
+      }
       case 'starting':
       case 'restarting':
         return (
@@ -196,7 +205,7 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
   return (
     <div
       ref={toolbarRef}
-      className="nb-toolbar sticky top-0 z-20"
+      className="nb-toolbar relative z-20"
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -383,15 +392,14 @@ export const NotebookToolbar: React.FC<NotebookToolbarProps> = ({
         title={notebookName}
       >
         <span className="truncate">{notebookName}</span>
-        {isDirty && (
-          <span
-            style={{
-              width: 7, height: 7, flexShrink: 0, borderRadius: '50%',
-              background: 'var(--color-nb-dirty)',
-            }}
-            title={t('Unsaved changes')}
-          />
-        )}
+        <span
+          style={{
+            width: 7, height: 7, flexShrink: 0, borderRadius: '50%',
+            background: 'var(--color-nb-dirty)',
+            visibility: isDirty ? 'visible' : 'hidden',
+          }}
+          title={t('Unsaved changes')}
+        />
       </div>
 
       <div className="nb-toolbar-select">
