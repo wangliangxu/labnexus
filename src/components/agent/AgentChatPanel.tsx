@@ -9,7 +9,7 @@ import {
   Square, Trash2, X, Zap,
 } from 'lucide-react';
 import { useAgent } from '../../hooks/useAgent';
-import type { AgentChatContext, AgentSessionListItem, AiConfig, Skill } from '../../types/agent';
+import type { ExecutionMode, AgentChatContext, AgentSessionListItem, AiConfig, Skill } from '../../types/agent';
 import {
   agentChatGptManageUsage, agentCreateSession, agentGetConfig, agentGetMcpConfig, agentListSessions, agentRenameSession,
 } from '../../services/tauriIpc';
@@ -42,6 +42,14 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
 }) => {
   const locale = useLocale();
   const [sessionId, setSessionId] = useState('default');
+  const [modes, setModes] = useState<Record<string, ExecutionMode>>({});
+  const mode = modes[sessionId] ?? 'enhanced';
+  const modeLabels = { review: t('Review mode'), enhanced: t('Enhanced mode'), auto: t('Auto mode') };
+  const modeHint = {
+    review: t('Ask before editing, saving or running code.'),
+    enhanced: t('Add, edit and save cells automatically. Ask before deleting or running code.'),
+    auto: t('Add, edit, delete and save cells automatically. Code still needs permission.'),
+  }[mode];
   const [sessions, setSessions] = useState<AgentSessionListItem[]>([]);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const [renameTitle, setRenameTitle] = useState<string | null>(null);
@@ -210,7 +218,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   };
 
   const buildSelectedContext = (): AgentChatContext | undefined => {
-    if (!injectContext) return undefined;
+    if (!injectContext) return {};
     const selected = { ...(getWorkspaceContext?.() ?? workspaceContext) };
     for (const chip of contextChips.filter((item) => excludedContext.includes(item.id))) {
       for (const key of chip.keys) delete selected[key];
@@ -221,7 +229,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   const handleSend = () => {
     if (!inputPrompt.trim()) return;
     autoSelectSession.current = false;
-    sendPrompt(inputPrompt, buildSelectedContext());
+    sendPrompt(inputPrompt, buildSelectedContext(), mode);
     setInputPrompt('');
     inputRef.current?.focus();
   };
@@ -380,7 +388,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                 {queued.map((item, index) => (
                   <li key={item.id}>
                     <span>{index + 1}</span>
-                    <span title={item.prompt}>{item.prompt}</span>
+                    <span title={item.prompt}>{modeLabels[item.mode]} · {item.prompt}</span>
                     <button type="button" onClick={() => removePrompt(item.id)}
                       aria-label={t('Remove queued message {number}', { number: index + 1 })}
                       title={t('Remove from queue')}><X size={13} /></button>
@@ -401,6 +409,9 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
               </>}
             </div>
           </details>
+          <div className="agent-mode-hint" aria-live="polite">
+            {status === 'running' && t('Next message: ')}{modeHint}
+          </div>
           <div className="agent-composer__input">
             <textarea ref={inputRef} rows={1} value={inputPrompt} onChange={(event) => setInputPrompt(event.target.value)} onKeyDown={(event) => {
               if (!shouldSendOnEnter(event.nativeEvent)) return;
@@ -409,7 +420,15 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
             }} placeholder={status === 'running' || paused ? t('Add a follow-up…') : t('Ask anything about your notebook…')}
               title={t('Enter to send · Shift+Enter for newline')} aria-label={t('Agent prompt')} />
             <div className="agent-composer__actions">
-              <span>{t('Shift+Enter for a new line')}</span>
+              <select className="agent-mode" aria-label={t('Execution mode')} title={modeHint}
+                value={mode} onChange={event => {
+                  const selected = event.target.value as ExecutionMode;
+                  setModes(prev => ({ ...prev, [sessionId]: selected }));
+                }}>
+                <option value="review">{modeLabels.review}</option>
+                <option value="enhanced">{modeLabels.enhanced}</option>
+                <option value="auto">{modeLabels.auto}</option>
+              </select>
               <div>
                 {status === 'running' && <>
                   <button type="button" className="stop" onClick={() => cancelTask(false)} title={t('Stop Agent')}><Square size={14} />{t('Stop')}</button>

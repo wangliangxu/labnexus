@@ -413,6 +413,45 @@ impl ToolRegistry {
         definitions
     }
 
+    // Only editor actions with an explicit target may bypass their normal prompt.
+    // Python runs in a live kernel, so even "compute" needs an explicit grant.
+    pub fn scoped_approval(
+        &self,
+        name: &str,
+        args: &serde_json::Value,
+        mode: crate::agent::ExecutionMode,
+        ctx: &AgentChatContext,
+    ) -> ToolApprovalRequirement {
+        use crate::agent::ExecutionMode::*;
+        let mut rule = self.approval_requirement(name, args);
+        let targeted = ctx.server_id.as_deref().is_some_and(|s| !s.is_empty())
+            && ctx.notebook_path.as_deref().is_some_and(|s| !s.is_empty());
+        if targeted
+            && rule.risk_level == "mutation"
+            && match name {
+                "jupyter.cell.add" | "jupyter.cell.update" | "jupyter.notebook.save" => {
+                    mode != Review
+                }
+                "jupyter.cell.delete" => mode == Auto,
+                _ => false,
+            }
+        {
+            rule.required = false;
+        }
+        if rule.allow_session {
+            rule.permission_key = serde_json::json!([
+                mode,
+                ctx.server_id,
+                ctx.notebook_path,
+                ctx.kernel_id,
+                rule.permission_key,
+                args.get("path")
+            ])
+            .to_string();
+        }
+        rule
+    }
+
     /// Determine risk and approval scope for a concrete tool invocation.
     pub fn approval_requirement(
         &self,
@@ -627,6 +666,62 @@ fn analyze_python_execution(arguments: &serde_json::Value) -> ToolApprovalRequir
 #[cfg(test)]
 mod tests {
     use super::ToolRegistry;
+
+    #[test]
+    fn mode_policy_is_scoped_and_preserves_sensitive_prompts() {
+        use crate::agent::{AgentChatContext, ExecutionMode::*};
+        let registry = ToolRegistry::new();
+        let mut ctx = AgentChatContext {
+            server_id: Some("server".into()),
+            notebook_path: Some("a.ipynb".into()),
+            kernel_id: Some("k".into()),
+            ..Default::default()
+        };
+        let args = serde_json::json!({"code":"print(1)"});
+        for mode in [Review, Enhanced, Auto] {
+            let rule = |name| registry.scoped_approval(name, &args, mode, &ctx);
+            for name in [
+                "jupyter.cell.add",
+                "jupyter.cell.update",
+                "jupyter.notebook.save",
+            ] {
+                assert_eq!(rule(name).required, mode == Review);
+            }
+            assert_eq!(rule("jupyter.cell.delete").required, mode != Auto);
+            for name in [
+                "jupyter.file.read",
+                "jupyter.file.write",
+                "jupyter.kernel.restart",
+                "jupyter.cell.execute",
+                "unknown",
+            ] {
+                assert!(rule(name).required);
+            }
+            assert!(!rule("jupyter.notebook.list_cells").required);
+            let risky = registry.scoped_approval(
+                "jupyter.cell.execute",
+                &serde_json::json!({"code":"requests.get(url)"}),
+                mode,
+                &ctx,
+            );
+            assert!(risky.required && !risky.allow_session);
+        }
+        let key = |mode, ctx: &AgentChatContext| {
+            registry
+                .scoped_approval("jupyter.cell.execute", &args, mode, ctx)
+                .permission_key
+        };
+        let original = key(Enhanced, &ctx);
+        assert_ne!(original, key(Review, &ctx));
+        ctx.kernel_id = Some("other".into());
+        assert_ne!(original, key(Enhanced, &ctx));
+        ctx.notebook_path = None;
+        assert!(
+            registry
+                .scoped_approval("jupyter.cell.update", &args, Auto, &ctx)
+                .required
+        );
+    }
 
     #[test]
     fn python_risk_analysis_distinguishes_compute_and_side_effects() {

@@ -369,7 +369,8 @@
 .agent-composer__input textarea { display: block; width: 100%; min-height: 48px; max-height: 180px; resize: none; padding: 10px 11px 3px; border: 0; outline: 0; background: transparent; color: var(--text-primary); font: 12.5px/1.5 var(--font-sans); }
 .agent-composer__input textarea::placeholder { color: var(--text-tertiary); }
 .agent-composer__actions { min-height: 31px; display: flex; align-items: center; justify-content: space-between; padding: 3px 5px 5px 10px; }
-.agent-composer__actions > span { color: var(--text-tertiary); font-size: 9.5px; }
+.agent-mode-hint { color: var(--text-secondary); font-size: 11px; line-height: 1.5; padding: 2px 4px 6px; }
+.agent-mode { cursor: pointer; font: inherit; font-size: 11px; color: var(--color-primary); background: var(--bg-editor); border: 0; padding: 4px 0; }
 .agent-composer__actions > div { display: flex; gap: 3px; }
 .agent-composer__actions button { min-height: 27px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 0 8px; border-radius: 7px; font-size: 10.5px; }
 .agent-composer__actions .send { width: 29px; padding: 0; color: white; background: var(--color-primary); }

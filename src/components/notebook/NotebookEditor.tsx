@@ -33,7 +33,7 @@ import { CellEditor } from './CellEditor';
 import {
   createNotebookCell,
   prepareRunCellExecutionState,
-  updateCellSourceSnapshot,
+  updateCellSourceSnapshot, recordAgentEdit, type AgentEditSnapshot,
   type RunCellMode,
 } from './notebookCellOps';
 import {
@@ -95,6 +95,7 @@ interface NotebookEditorProps {
 
 interface AgentNotebookActionEvent {
   action_id: string;
+  run_id: string;
   action: 'add_cell' | 'save' | 'list_cells' | 'update_cell' | 'delete_cell';
   server_id: string;
   notebook_path: string;
@@ -166,6 +167,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     line: 0,
   });
   const cellsRef = useRef<Cell[]>([]);
+  const [agentEdit, setAgentEdit] = useState<AgentEditSnapshot | null>(null);
   const dragRef = useRef<{ cellId: string; pointerId: number; startY: number } | null>(null);
   const [dropHint, setDropHint] = useState<{ id: string; after: boolean } | null>(null);
   const cellElementsRef = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -741,6 +743,12 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
             return;
           }
 
+          const commitAgentEdit = (after: Cell[]) => {
+            const before = cellsRef.current;
+            setAgentEdit(previous => recordAgentEdit(previous, payload.run_id, before, after));
+            setCellsSnapshot(after);
+          };
+
           if (payload.action === 'add_cell') {
             const cellType = payload.arguments.cell_type ?? 'code';
             const position = payload.arguments.position ?? 'below';
@@ -758,10 +766,10 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
                 ? Math.max(0, anchorIndex)
                 : Math.min(cellsRef.current.length, anchorIndex + 1);
 
-            updateCellsSnapshot((current) => [
-              ...current.slice(0, insertIndex),
+            commitAgentEdit([
+              ...cellsRef.current.slice(0, insertIndex),
               newCell,
-              ...current.slice(insertIndex),
+              ...cellsRef.current.slice(insertIndex),
             ]);
             setActiveCellIndex(insertIndex);
             setCursorPosition({ cellIndex: insertIndex, line: 0 });
@@ -787,8 +795,8 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
                 ? payload.arguments.source
                 : targetCell.source;
 
-            updateCellsSnapshot((current) =>
-              current.map((c, idx) =>
+            commitAgentEdit(
+              cellsRef.current.map((c, idx) =>
                 idx === targetIndex
                   ? {
                       ...c,
@@ -819,7 +827,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
             const targetCell = cellsRef.current[targetIndex];
             if (cellsRef.current.length <= 1) {
               const replacement = createNotebookCell('code');
-              setCellsSnapshot([replacement]);
+              commitAgentEdit([replacement]);
               setActiveCellIndex(0);
               setCursorPosition({ cellIndex: 0, line: 0 });
               setIsDirty(true);
@@ -833,7 +841,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
 
             const nextCells = cellsRef.current.filter((_, idx) => idx !== targetIndex);
             const nextActive = Math.min(activeCellIndex, nextCells.length - 1);
-            setCellsSnapshot(nextCells);
+            commitAgentEdit(nextCells);
             setActiveCellIndex(nextActive);
             setCursorPosition({ cellIndex: nextActive, line: 0 });
             setIsDirty(true);
@@ -860,7 +868,7 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
     return () => {
       unlisten.then((fn) => fn());
     };
-  }, [activeCellIndex, flushSourceCommits, handleSave, hasLoadedNotebook, path, serverId, setCellsSnapshot, updateCellsSnapshot]);
+  }, [activeCellIndex, flushSourceCommits, handleSave, hasLoadedNotebook, path, serverId, setCellsSnapshot]);
 
   // Notebook save shortcuts apply only to the active tab.
   useEffect(() => {
@@ -1306,6 +1314,22 @@ export const NotebookEditor: React.FC<NotebookEditorProps> = ({
           <button type="submit" className={nbBtn} disabled={!canSelectKernel || !kernelDraft.trim()}>{t('Apply kernel')}</button>
           <button type="button" className={nbBtn} disabled={kernel.isConnecting} onClick={() => setKernelDraft(null)}>{t('Cancel')}</button>
         </form>
+      )}
+      {agentEdit && agentEdit.after === cells && (
+        <div className="flex items-center gap-2 px-3 py-1 text-xs">
+          <button type="button" className={nbBtn} disabled={isSaving} onClick={() => {
+            flushPendingOutputs();
+            if (cellsRef.current !== agentEdit.after) return;
+            flushSourceCommits();
+            setCellsSnapshot(agentEdit.before);
+            const index = Math.max(0, Math.min(activeCellIndex, agentEdit.before.length - 1));
+            setActiveCellIndex(index);
+            setCursorPosition({ cellIndex: index, line: 0 });
+            setIsDirty(true);
+            setAgentEdit(null);
+          }}>{t('Undo AI edits')}</button>
+          <span>{t('Restore the previous cells. Save to update the file.')}</span>
+        </div>
       )}
       {kernelSaveMessage && <div role="status" className="px-3.5 py-2 text-xs">{kernelSaveMessage}</div>}
       {lookupError && (

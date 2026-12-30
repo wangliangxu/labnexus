@@ -308,15 +308,16 @@ export async function jupyterDisconnectKernelWs(
 
 // ─── AI Agent API ──────────────────────────────────────────────────
 
-import type { AgentChatContext, AgentMessage, AgentSessionListItem, AiConfig, ExternalMcpConfigFile, Skill, KnowledgeEntry, AgentTrace } from '../types/agent';
+import type { ExecutionMode, AgentChatContext, AgentMessage, AgentSessionListItem, AiConfig, ExternalMcpConfigFile, Skill, KnowledgeEntry, AgentTrace } from '../types/agent';
 
 export async function agentRunTask(
   sessionId: string,
   runId: string,
   prompt: string,
-  context?: AgentChatContext
+  context?: AgentChatContext,
+  executionMode: ExecutionMode = 'enhanced'
 ): Promise<void> {
-  return invoke('agent_run_task', { sessionId, runId, prompt, context });
+  return invoke('agent_run_task', { sessionId, runId, prompt, context, executionMode });
 }
 
 export async function agentConfirmTool(
@@ -324,7 +325,7 @@ export async function agentConfirmTool(
   runId: string,
   toolCallId: string,
   approved: boolean,
-  approvalScope: 'once' | 'session' = 'once'
+  approvalScope: 'once' | 'task' | 'session' = 'once'
 ): Promise<void> {
   return invoke('agent_confirm_tool', {
     sessionId,

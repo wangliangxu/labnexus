@@ -1,5 +1,5 @@
 import {
-  createNotebookCell,
+  createNotebookCell, recordAgentEdit,
   prepareRunCellExecutionState,
   resolveRunModeTransition,
   updateCellSourceSnapshot,
@@ -69,3 +69,15 @@ assert(sourceSnapshot.current === updatedSourceCells, 'source snapshot points at
 assert(updatedSourceCells[1].source === 'print("fast")', 'source snapshot updates the edited cell source');
 assert(updatedSourceCells[0] === cells[0], 'source snapshot preserves untouched cell objects');
 assert(updatedSourceCells !== cells, 'source snapshot update does not mutate the original cells array');
+
+const original = [makeCell('original')];
+const added = [...original, makeCell('added')];
+const firstEdit = recordAgentEdit(null, 'a', original, added);
+const deleted = added.slice(1);
+const secondEdit = recordAgentEdit(firstEdit, 'a', added, deleted);
+assert(secondEdit.before === original, 'undo groups consecutive edits in the same run');
+const manual = { current: deleted };
+updateCellSourceSnapshot(manual, 'added', 'user change');
+assert(manual.current !== secondEdit.after, 'manual changes invalidate the previous undo');
+assert(recordAgentEdit(secondEdit, 'a', manual.current, added).before === manual.current, 'preserve intervening user changes');
+assert(recordAgentEdit(firstEdit, 'b', added, deleted).before === added, 'new run starts its own snapshot');

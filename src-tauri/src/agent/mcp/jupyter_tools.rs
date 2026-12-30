@@ -318,6 +318,7 @@ async fn request_notebook_action(
         "agent:notebook_action",
         json!({
             "action_id": action_id,
+            "run_id": context.run_id,
             "action": action,
             "server_id": server_id,
             "notebook_path": notebook_path,

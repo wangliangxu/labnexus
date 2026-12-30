@@ -7,6 +7,20 @@ export interface RunModeTransition {
   activeCellIndex: number;
 }
 
+export interface AgentEditSnapshot {
+  runId: string;
+  before: Cell[];
+  after: Cell[];
+}
+
+// Cell edits replace the array. A different reference means another writer intervened.
+export function recordAgentEdit(previous: AgentEditSnapshot | null, runId: string, before: Cell[], after: Cell[]): AgentEditSnapshot {
+  return {
+    runId, after,
+    before: previous?.runId === runId && previous.after === before ? previous.before : before,
+  };
+}
+
 export interface CellSnapshotRef {
   current: Cell[];
 }

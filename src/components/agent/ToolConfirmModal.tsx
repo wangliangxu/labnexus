@@ -5,7 +5,7 @@ import type { AgentToolCallEvent } from '../../types/agent';
 
 interface ToolConfirmModalProps {
   toolCall: AgentToolCallEvent | null;
-  onConfirm: (approved: boolean, scope?: 'once' | 'session') => void;
+  onConfirm: (approved: boolean, scope?: 'once' | 'task' | 'session') => void;
 }
 
 export const ToolConfirmModal: React.FC<ToolConfirmModalProps> = ({ toolCall, onConfirm }) => {
@@ -44,7 +44,7 @@ export const ToolConfirmModal: React.FC<ToolConfirmModalProps> = ({ toolCall, on
         <div className="space-y-4 px-5 py-4">
           <div className="grid grid-cols-2 gap-2 text-xs">
             <div className="rounded-lg border border-dark-border bg-dark-bg/60 p-3"><span className="mb-1 flex items-center gap-1.5 text-gray-500"><Server size={12} />{t('Tool')}</span><code className="break-all text-brand-primary">{toolCall.tool_name}</code></div>
-            <div className="rounded-lg border border-dark-border bg-dark-bg/60 p-3"><span className="mb-1 flex items-center gap-1.5 text-gray-500"><Clock size={12} />{t('Approval scope')}</span><span className="text-gray-200">{toolCall.allow_session ? t('Once or this session') : t('This action only')}</span></div>
+            <div className="rounded-lg border border-dark-border bg-dark-bg/60 p-3"><span className="mb-1 flex items-center gap-1.5 text-gray-500"><Clock size={12} />{t('Approval scope')}</span><span className="text-gray-200">{toolCall.allow_session ? t('Once, this task or this session') : t('This action only')}</span></div>
           </div>
 
           <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs leading-relaxed text-amber-100">
@@ -62,6 +62,7 @@ export const ToolConfirmModal: React.FC<ToolConfirmModalProps> = ({ toolCall, on
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-dark-border bg-dark-bg/45 px-5 py-3">
           <button autoFocus type="button" onClick={() => onConfirm(false, 'once')} className="rounded-lg border border-dark-border px-4 py-2 text-xs font-semibold text-gray-200 hover:border-red-500/50 hover:bg-red-500/10 hover:text-red-300">{t('Deny')}</button>
+          {toolCall.allow_session && <button type="button" onClick={() => onConfirm(true, 'task')} className="rounded-lg border border-brand-primary/40 px-4 py-2 text-xs font-semibold text-brand-primary">{t('Allow for task')}</button>}
           {toolCall.allow_session && <button type="button" onClick={() => onConfirm(true, 'session')} className="rounded-lg border border-emerald-500/30 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/10">{t('Allow for session')}</button>}
           <button type="button" onClick={() => onConfirm(true, 'once')} className="inline-flex items-center gap-1.5 rounded-lg bg-brand-primary px-4 py-2 text-xs font-bold text-white shadow-lg shadow-brand-primary/20 hover:bg-brand-primary/85"><Check size={14} />{t('Approve once')}</button>
         </div>

@@ -146,9 +146,20 @@ pub struct FunctionDefinition {
     pub parameters: serde_json::Value,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ExecutionMode {
+    Review,
+    #[default]
+    Enhanced,
+    Auto,
+}
+
 /// Jupyter-aware context optionally attached to chat messages.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AgentChatContext {
+    #[serde(skip)]
+    pub run_id: String,
     pub server_id: Option<String>,
     pub notebook_path: Option<String>,
     pub session_id: Option<String>,

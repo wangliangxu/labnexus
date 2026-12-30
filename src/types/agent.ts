@@ -23,6 +23,8 @@ export interface AgentMessage {
   timestamp: string;
 }
 
+export type ExecutionMode = 'review' | 'enhanced' | 'auto';
+
 export interface AgentChatContext {
   server_id?: string;
   notebook_path?: string;

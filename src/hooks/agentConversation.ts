@@ -1,4 +1,4 @@
-import type { AgentChatContext, AgentMessage, AgentStreamEvent, AgentToolCallEvent } from '../types/agent';
+import type { ExecutionMode, AgentChatContext, AgentMessage, AgentStreamEvent, AgentToolCallEvent } from '../types/agent';
 import { readableError } from '../utils/agentError';
 import type * as ipc from '../services/tauriIpc';
 
@@ -8,6 +8,7 @@ type AgentApi = Pick<typeof ipc, 'agentRunTask' | 'agentGetHistory' | 'agentConf
 interface Prompt {
   id: string;
   prompt: string;
+  mode: ExecutionMode;
   context?: AgentChatContext;
 }
 
@@ -60,9 +61,9 @@ export class AgentConversation {
     }
   }
 
-  sendPrompt = (prompt: string, context?: AgentChatContext) => {
+  sendPrompt = (prompt: string, context?: AgentChatContext, mode: ExecutionMode = 'enhanced') => {
     if (!prompt.trim()) return;
-    const item = { id: crypto.randomUUID(), prompt, context: context && { ...context } };
+    const item = { id: crypto.randomUUID(), prompt, mode, context: context && { ...context } };
     this.update({ queued: [...this.state.queued, item] });
     void this.runNext();
   };
@@ -93,7 +94,7 @@ export class AgentConversation {
     try {
       // The stream's "done" event precedes removal of the backend's active run.
       // Only the resolved command guarantees the next turn can acquire this session.
-      await this.api.agentRunTask(this.sessionId, next.id, next.prompt, next.context);
+      await this.api.agentRunTask(this.sessionId, next.id, next.prompt, next.context, next.mode);
     } catch (error) {
       failure = readableError(error);
     }
@@ -127,7 +128,7 @@ export class AgentConversation {
     }
   }
 
-  confirmTool = async (approved: boolean, scope: 'once' | 'session' = 'once') => {
+  confirmTool = async (approved: boolean, scope: 'once' | 'task' | 'session' = 'once') => {
     const tool = this.state.activeToolCall;
     if (tool?.status !== 'requires_confirmation') return;
     try {

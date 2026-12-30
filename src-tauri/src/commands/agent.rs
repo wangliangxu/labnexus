@@ -21,11 +21,20 @@ pub async fn agent_run_task(
     session_id: String,
     run_id: String,
     prompt: String,
+    execution_mode: Option<crate::agent::ExecutionMode>,
     context: Option<AgentChatContext>,
 ) -> Result<(), AppError> {
     state
         .agent
-        .run_task(&session_id, &run_id, &prompt, context, &state, app)
+        .run_task(
+            &session_id,
+            &run_id,
+            &prompt,
+            context,
+            execution_mode.unwrap_or_default(),
+            &state,
+            app,
+        )
         .await
 }
 

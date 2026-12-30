@@ -6,8 +6,8 @@ function fakeAgent() {
   const runs = [];
   const cancels = [];
   const api = {
-    agentRunTask(session, id, prompt, context) {
-      return new Promise((resolve, reject) => runs.push({ session, id, prompt, context, resolve, reject }));
+    agentRunTask(session, id, prompt, context, mode) {
+      return new Promise((resolve, reject) => runs.push({ session, id, prompt, context, mode, resolve, reject }));
     },
     async agentGetHistory() { return []; },
     async agentCancelTask(...args) { cancels.push(args); },
@@ -23,7 +23,8 @@ function fakeAgent() {
   chat.sendPrompt('   ');
   chat.sendPrompt('first');
   const context = { notebook_path: 'original.ipynb', active_cell_index: 3 };
-  chat.sendPrompt('second', context);
+  chat.sendPrompt('second', context, 'review');
+  assert.equal(runs[0].mode, 'enhanced');
   context.notebook_path = 'other.ipynb';
   chat.sendPrompt('remove');
   chat.sendPrompt('last');
@@ -39,6 +40,7 @@ function fakeAgent() {
   runs[0].resolve();
   await tick();
   assert.equal(runs[1].prompt, 'second');
+  assert.equal(runs[1].mode, 'review');
   assert.equal(runs[1].context.notebook_path, 'original.ipynb');
   assert.notEqual(id, runs[1].id);
   chat.stream({ run_id: id, chunk_type: 'answer', content: 'late' });
