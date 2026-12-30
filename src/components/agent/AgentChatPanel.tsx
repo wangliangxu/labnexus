@@ -27,6 +27,7 @@ const TraceViewerModal = lazy(() =>
 
 interface AgentChatPanelProps {
   isOpen: boolean;
+  onTurnSettings: () => void;
   onClose: () => void;
   getWorkspaceContext?: () => AgentChatContext;
   width: number;
@@ -38,7 +39,7 @@ interface AgentChatPanelProps {
 type ContextChip = { id: string; label: string; value: string; keys: Array<keyof AgentChatContext> };
 
 export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
-  isOpen, onClose, getWorkspaceContext, width, onWidthChange, isFullscreen, onToggleFullscreen,
+  isOpen, onClose, onTurnSettings, getWorkspaceContext, width, onWidthChange, isFullscreen, onToggleFullscreen,
 }) => {
   const locale = useLocale();
   const [sessionId, setSessionId] = useState('default');
@@ -74,6 +75,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
 
   const {
     messages, status, currentStreamingThought, currentStreamingAnswer, activeToolCall, error, sendPrompt,
+    progress, checkpoint, continueTask, endTask,
     confirmTool, cancelTask, clearHistory, deleteTurn, dismissError, queued, paused, resume, removePrompt,
   } = useAgent(sessionId);
 
@@ -302,7 +304,9 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
             <button type="button" onClick={onClose} aria-label={t('Close AI Agent')} title={t('Close')}><X size={17} strokeWidth={1.5} /></button>
           </div>
         </header>
-        {status !== 'idle' && <div className="agent-workspace__status" role="status"><span className={`agent-status-dot ${status}`} />{runLabel}</div>}
+        {status !== 'idle' && <div className="agent-workspace__status" role="status"><span className={`agent-status-dot ${status}`} />{runLabel}
+          {progress && <span className="ml-auto tabular-nums">{t('Turn {turn} / {limit}', { turn: progress.turn, limit: progress.limit })}</span>}
+        </div>}
 
         <main className="agent-conversation" aria-live="polite">
           {messages.length === 0 && !currentStreamingThought && !currentStreamingAnswer && (
@@ -319,7 +323,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
           {messages.map((message) => {
             if (message.role === 'tool') return null;
             if (message.role === 'user') return <div key={message.id} className="agent-message agent-message--user">
-              <button type="button" className="agent-delete-turn" disabled={status === 'running'}
+              <button type="button" className="agent-delete-turn" disabled={status === 'running' || !!checkpoint}
                 title={t('Delete this exchange')} aria-label={t('Delete this exchange')}
                 onClick={() => setTurnToDelete({ sessionId, messageId: message.id })}><Trash2 size={14} /></button>
               <div>{message.content}</div>
@@ -376,13 +380,27 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
             <span>{t('Using ChatGPT plan')}</span>
             <button type="button" onClick={() => void agentChatGptManageUsage().catch((cause) => setPanelError(readableError(cause)))}>{t('Manage ChatGPT usage')}</button>
           </div>}
+          {checkpoint && (
+            <section className="agent-pause" role="status">
+              <strong>{t('Task paused')} · {modeLabels[checkpoint.task.mode]} · {t('Turn {turn} / {limit}', { turn: checkpoint.pause.turn, limit: checkpoint.pause.limit })}</strong>
+              <p>{checkpoint.pause.reason === 'repetition'
+                ? t('The same tool results or errors repeated three times. Continue to try a different approach.')
+                : t('Turn limit reached. Continue from the last result with a fresh turn budget.')}</p>
+              {checkpoint.task.context?.notebook_path && <code>{checkpoint.task.context.notebook_path}</code>}
+              <div>
+                <button type="button" onClick={continueTask}>{t('Continue task')}</button>
+                <button type="button" onClick={endTask}>{t('End task')}</button>
+                <button type="button" onClick={onTurnSettings}>{t('Adjust limits')}</button>
+              </div>
+            </section>
+          )}
           {queued.length > 0 && (
             <section className="agent-queue" aria-label={t('Queued messages')}>
               <div className="agent-queue__header">
                 <span role="status">{paused
                   ? t('Queue paused · {count} waiting', { count: queued.length })
                   : t('{count} queued', { count: queued.length })}</span>
-                {paused && <button type="button" onClick={resume}>{t('Resume queue')}</button>}
+                {paused && !checkpoint && <button type="button" onClick={resume}>{t('Resume queue')}</button>}
               </div>
               <ol>
                 {queued.map((item, index) => (
@@ -410,7 +428,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
             </div>
           </details>
           <div className="agent-mode-hint" aria-live="polite">
-            {status === 'running' && t('Next message: ')}{modeHint}
+            {(status === 'running' || checkpoint) && t('Next message: ')}{modeHint}
           </div>
           <div className="agent-composer__input">
             <textarea ref={inputRef} rows={1} value={inputPrompt} onChange={(event) => setInputPrompt(event.target.value)} onKeyDown={(event) => {

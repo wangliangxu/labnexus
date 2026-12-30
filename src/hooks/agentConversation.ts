@@ -1,4 +1,4 @@
-import type { ExecutionMode, AgentChatContext, AgentMessage, AgentStreamEvent, AgentToolCallEvent } from '../types/agent';
+import type { TurnProgress, RunPause, ExecutionMode, AgentChatContext, AgentMessage, AgentStreamEvent, AgentToolCallEvent } from '../types/agent';
 import { readableError } from '../utils/agentError';
 import type * as ipc from '../services/tauriIpc';
 
@@ -21,11 +21,13 @@ interface ConversationState {
   activeId: string | null;
   queued: Prompt[];
   paused: boolean;
+  progress: TurnProgress | null;
+  checkpoint: { task: Prompt; pause: RunPause } | null;
 }
 
 const emptyStream = { currentStreamingThought: '', currentStreamingAnswer: '', activeToolCall: null };
 const initialState: ConversationState = {
-  ...emptyStream, messages: [], activeId: null, error: null, queued: [], paused: false,
+  ...emptyStream, messages: [], activeId: null, error: null, queued: [], paused: false, progress: null, checkpoint: null,
 };
 
 // Each conversation owns its runner, even when another conversation is visible.
@@ -70,11 +72,11 @@ export class AgentConversation {
 
   removePrompt = (id: string) => {
     const queued = this.state.queued.filter(item => item.id !== id);
-    this.update({ queued, paused: this.state.paused && queued.length > 0 });
+    this.update({ queued, paused: !!this.state.checkpoint || (this.state.paused && queued.length > 0) });
   };
 
   resume = () => {
-    if (this.state.activeId) return;
+    if (this.state.activeId || this.state.checkpoint) return;
     this.update({ paused: false });
     void this.runNext();
   };
@@ -82,31 +84,53 @@ export class AgentConversation {
   private async runNext() {
     if (this.state.activeId || this.state.paused || !this.state.queued.length) return;
     const [next, ...queued] = this.state.queued;
+    void this.execute(next, queued);
+  }
+
+  continueTask = () => {
+    const checkpoint = this.state.checkpoint;
+    if (this.state.activeId || !checkpoint) return;
+    void this.execute({ ...checkpoint.task, id: crypto.randomUUID() }, this.state.queued, checkpoint.pause.after);
+  };
+
+  endTask = () => {
+    if (this.state.checkpoint) this.update({ checkpoint: null, paused: this.state.queued.length > 0 });
+  };
+
+  private async execute(next: Prompt, queued: Prompt[], resumeAfter?: string) {
     this.stopRequested = false;
     ++this.historyRequest;
     this.update({
       ...emptyStream, activeId: next.id, queued, error: null,
-      messages: [...this.state.messages, {
+      paused: false, checkpoint: null, progress: null,
+      messages: resumeAfter ? this.state.messages : [...this.state.messages, {
         id: next.id, role: 'user', content: next.prompt, timestamp: new Date().toISOString(),
       }],
     });
     let failure: string | null = null;
+    let pause: RunPause | null = null;
     try {
       // The stream's "done" event precedes removal of the backend's active run.
       // Only the resolved command guarantees the next turn can acquire this session.
-      await this.api.agentRunTask(this.sessionId, next.id, next.prompt, next.context, next.mode);
+      pause = await this.api.agentRunTask(this.sessionId, next.id, next.prompt, next.context, next.mode, resumeAfter);
     } catch (error) {
       failure = readableError(error);
     }
+    if (this.state.activeId !== next.id) return;
     await this.refreshHistory();
-    const paused = (failure !== null || this.stopRequested) && this.state.queued.length > 0;
-    this.update({ ...emptyStream, activeId: null, error: failure, paused });
+    if (this.state.activeId !== next.id) return;
+    const checkpoint = pause && !this.stopRequested ? { task: next, pause } : null;
+    const paused = !!checkpoint || ((failure !== null || this.stopRequested) && this.state.queued.length > 0);
+    this.update({ ...emptyStream, activeId: null, error: failure, paused, checkpoint, progress: null });
     void this.runNext();
   }
 
   stream(event: AgentStreamEvent) {
     if (event.run_id !== this.state.activeId) return;
-    if (event.chunk_type === 'thought') {
+    if (event.chunk_type === 'progress') {
+      const progress: TurnProgress = JSON.parse(event.content);
+      this.update({ progress });
+    } else if (event.chunk_type === 'thought') {
       this.update({ currentStreamingThought: this.state.currentStreamingThought + event.content });
     } else if (event.chunk_type === 'answer') {
       this.update({ currentStreamingAnswer: this.state.currentStreamingAnswer + event.content });

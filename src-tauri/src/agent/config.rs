@@ -25,6 +25,35 @@ impl std::fmt::Debug for SavedApiKey {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TurnLimits {
+    pub review: usize,
+    pub enhanced: usize,
+    pub auto: usize,
+}
+
+impl Default for TurnLimits {
+    fn default() -> Self {
+        Self {
+            review: 20,
+            enhanced: 50,
+            auto: 100,
+        }
+    }
+}
+
+impl TurnLimits {
+    pub fn for_mode(&self, mode: super::ExecutionMode) -> usize {
+        use super::ExecutionMode::*;
+        match mode {
+            Review => self.review,
+            Enhanced => self.enhanced,
+            Auto => self.auto,
+        }
+    }
+}
+
 /// Top-level AI configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiConfig {
@@ -36,6 +65,8 @@ pub struct AiConfig {
     pub ollama: OllamaConfig,
     #[serde(default)]
     pub resilience: ResilienceConfig,
+    #[serde(default)]
+    pub turn_limits: TurnLimits,
     #[serde(default)]
     pub network: super::network::AiNetworkConfig,
 }
@@ -101,6 +132,7 @@ impl Default for AiConfig {
             remote: RemoteApiConfig::default(),
             ollama: OllamaConfig::default(),
             resilience: ResilienceConfig::default(),
+            turn_limits: TurnLimits::default(),
             network: super::network::AiNetworkConfig::default(),
         }
     }
@@ -360,6 +392,15 @@ fn save_keychain_api_key(secret: &str) -> Result<(), String> {
 }
 
 fn validate_ai_config(config: &AiConfig) -> Result<(), AppError> {
+    let limits = &config.turn_limits;
+    if [limits.review, limits.enhanced, limits.auto]
+        .iter()
+        .any(|n| !(1..=500).contains(n))
+    {
+        return Err(AppError::Agent(
+            "Model turn limits must be between 1 and 500".into(),
+        ));
+    }
     config.network.validate()?;
     if config.provider != "remote" && config.provider != "ollama" {
         return Err(AppError::Agent(format!(
@@ -519,6 +560,25 @@ fn validate_ai_config(config: &AiConfig) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::{validate_ai_config, AiConfig};
+
+    #[test]
+    fn turn_limits_support_legacy_settings_and_independent_modes() {
+        use crate::agent::ExecutionMode::*;
+        let mut json = serde_json::to_value(AiConfig::default()).unwrap();
+        json.as_object_mut().unwrap().remove("turn_limits");
+        let mut config: AiConfig = serde_json::from_value(json).unwrap();
+        assert_eq!(
+            [Review, Enhanced, Auto].map(|mode| config.turn_limits.for_mode(mode)),
+            [20, 50, 100]
+        );
+        config.turn_limits.auto = 500;
+        assert!(validate_ai_config(&config).is_ok());
+        config.turn_limits.review = 0;
+        assert!(validate_ai_config(&config).is_err());
+        config.turn_limits.review = 1;
+        config.turn_limits.enhanced = 501;
+        assert!(validate_ai_config(&config).is_err());
+    }
 
     #[test]
     fn rejects_unknown_provider() {

@@ -14,7 +14,7 @@ export const TraceViewerModal: React.FC<TraceViewerModalProps> = ({ onClose }) =
   const [selectedTrace, setSelectedTrace] = useState<AgentTrace | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'failed'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'paused' | 'failed'>('all');
 
   useEffect(() => {
     agentListTraces(30)
@@ -52,7 +52,7 @@ export const TraceViewerModal: React.FC<TraceViewerModalProps> = ({ onClose }) =
             </h4>
             <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('Search traces…')} aria-label={t('Search traces')} className="w-full rounded-lg border border-dark-border bg-dark-bg px-3 py-2 text-xs text-gray-200 outline-none focus:border-brand-primary" />
             <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)} aria-label={t('Filter traces by status')} className="mb-1 w-full rounded-lg border border-dark-border bg-dark-bg px-3 py-2 text-xs text-gray-300 outline-none">
-              <option value="all">{t('All statuses')}</option><option value="completed">{t('Completed')}</option><option value="failed">{t('Failed / cancelled')}</option>
+              <option value="all">{t('All statuses')}</option><option value="completed">{t('Completed')}</option><option value="paused">{t('Task paused')}</option><option value="failed">{t('Failed / cancelled')}</option>
             </select>
             {loading ? (
               <div className="text-xs text-gray-400 py-4 text-center">{t('Loading audit traces...')}</div>
@@ -64,7 +64,8 @@ export const TraceViewerModal: React.FC<TraceViewerModalProps> = ({ onClose }) =
               traces.filter((trace) => {
                 const matchesQuery = !query.trim() || trace.task_prompt.toLowerCase().includes(query.toLowerCase()) || trace.model.toLowerCase().includes(query.toLowerCase());
                 const completed = trace.status.toLowerCase() === 'completed';
-                const matchesStatus = statusFilter === 'all' || (statusFilter === 'completed' ? completed : !completed);
+                const category = completed ? 'completed' : trace.status.startsWith('Paused') ? 'paused' : 'failed';
+                const matchesStatus = statusFilter === 'all' || statusFilter === category;
                 return matchesQuery && matchesStatus;
               }).map((trace) => (
                 <button type="button"

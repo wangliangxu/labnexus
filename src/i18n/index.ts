@@ -47,6 +47,7 @@ const statusMessages: Record<string, MessageKey> = {
   connecting: 'Connecting...', idle: 'Idle', busy: 'Busy', starting: 'Starting...', restarting: 'Restarting...',
   dead: 'Dead', error: 'Error', connected: 'Connected', disconnected: 'Disconnected',
   completed: 'Completed', failed: 'Failed', cancelled: 'Cancelled', canceled: 'Cancelled',
+  pausedrepetition: 'Repeated actions', pausedturnlimit: 'Turn limit reached',
   running: 'Running', pending: 'Pending', reasoning: 'Reasoning', thought: 'Reasoning',
   answer: 'Answer', observation: 'Observation', tool_call: 'Tool call', tool_result: 'Tool result',
 };

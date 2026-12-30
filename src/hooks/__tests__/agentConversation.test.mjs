@@ -6,8 +6,8 @@ function fakeAgent() {
   const runs = [];
   const cancels = [];
   const api = {
-    agentRunTask(session, id, prompt, context, mode) {
-      return new Promise((resolve, reject) => runs.push({ session, id, prompt, context, mode, resolve, reject }));
+    agentRunTask(session, id, prompt, context, mode, resumeAfter) {
+      return new Promise((resolve, reject) => runs.push({ session, id, prompt, context, mode, resumeAfter, resolve, reject }));
     },
     async agentGetHistory() { return []; },
     async agentCancelTask(...args) { cancels.push(args); },
@@ -114,4 +114,44 @@ function fakeAgent() {
   await chat.clearHistory();
   assert.equal(chat.snapshot().queued.length, 0);
   assert.equal(chat.snapshot().error, null);
+}
+
+{
+  const { api, runs } = fakeAgent();
+  const chat = new AgentConversation('continue', api);
+  const context = { notebook_path: 'one.ipynb' };
+  api.agentGetHistory = async () => [{ role: 'user', content: 'analyze' }];
+  chat.sendPrompt('analyze', context, 'auto');
+  chat.sendPrompt('later', {}, 'review');
+  chat.stream({ run_id: runs[0].id, chunk_type: 'progress', content: '{"turn":3,"limit":3}' });
+  assert.deepEqual(chat.snapshot().progress, { turn: 3, limit: 3 });
+  runs[0].resolve({ reason: 'turn_limit', turn: 3, limit: 3, after: 'tool-3' });
+  await tick();
+  assert.equal(chat.snapshot().checkpoint.pause.reason, 'turn_limit');
+  assert.equal(chat.snapshot().error, null);
+  chat.resume();
+  assert.equal(runs.length, 1);
+  chat.continueTask();
+  chat.continueTask();
+  assert.equal(runs.length, 2);
+  assert.equal(runs[1].resumeAfter, 'tool-3');
+  assert.equal(runs[1].mode, 'auto');
+  assert.notEqual(runs[1].id, runs[0].id);
+  assert.deepEqual(runs[1].context, context);
+  assert.equal(chat.snapshot().messages.length, 1);
+  chat.stream({ run_id: runs[0].id, chunk_type: 'progress', content: '{"turn":3,"limit":3}' });
+  assert.equal(chat.snapshot().progress, null);
+  runs[1].resolve(null);
+  await tick();
+  assert.equal(runs[2].prompt, 'later');
+  assert.equal(runs[2].resumeAfter, undefined);
+  runs[2].resolve({ reason: 'repetition', turn: 3, limit: 20, after: 'next' });
+  await tick();
+  assert.equal(chat.snapshot().paused, true);
+  chat.sendPrompt('new');
+  chat.removePrompt(chat.snapshot().queued[0].id);
+  assert.equal(chat.snapshot().paused, true);
+  chat.endTask();
+  assert.equal(chat.snapshot().checkpoint, null);
+  assert.equal(chat.snapshot().paused, false);
 }

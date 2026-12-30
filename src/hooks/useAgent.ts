@@ -34,8 +34,8 @@ export function useAgent(sessionId = 'default') {
     if (isTauri()) void conversation.refreshHistory();
     // Keep background runs and paused queues, but release unused chat histories.
     for (const [id, other] of sessions) {
-      const { activeId, queued } = other.snapshot();
-      if (id !== sessionId && !activeId && !queued.length) sessions.delete(id);
+      const { activeId, queued, checkpoint } = other.snapshot();
+      if (id !== sessionId && !activeId && !checkpoint && !queued.length) sessions.delete(id);
     }
   }, [conversation, sessionId, sessions]);
 
@@ -45,6 +45,8 @@ export function useAgent(sessionId = 'default') {
     sendPrompt: conversation.sendPrompt,
     removePrompt: conversation.removePrompt,
     resume: conversation.resume,
+    continueTask: conversation.continueTask,
+    endTask: conversation.endTask,
     confirmTool: conversation.confirmTool,
     cancelTask: conversation.cancelTask,
     clearHistory: conversation.clearHistory,

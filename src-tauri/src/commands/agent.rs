@@ -22,8 +22,9 @@ pub async fn agent_run_task(
     run_id: String,
     prompt: String,
     execution_mode: Option<crate::agent::ExecutionMode>,
+    resume_after: Option<String>,
     context: Option<AgentChatContext>,
-) -> Result<(), AppError> {
+) -> Result<Option<crate::agent::RunPause>, AppError> {
     state
         .agent
         .run_task(
@@ -32,6 +33,7 @@ pub async fn agent_run_task(
             &prompt,
             context,
             execution_mode.unwrap_or_default(),
+            resume_after.as_deref(),
             &state,
             app,
         )

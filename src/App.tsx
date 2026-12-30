@@ -885,6 +885,7 @@ function App() {
           <Suspense fallback={<ViewFallback />}>
           <AgentChatPanel
             isOpen={isAgentOpen}
+            onTurnSettings={() => { setSettingsTab('ai'); setIsSettingsOpen(true); }}
             onClose={() => {
               setIsAgentOpen(false);
               setIsAgentFullscreen(false);
@@ -1088,6 +1089,7 @@ function App() {
             isOpen
             onClose={() => setIsSettingsOpen(false)}
             defaultTab={settingsTab}
+            defaultAiSection={settingsTab === 'ai' ? 'reliability' : 'provider'}
           />
         </Suspense>
       )}

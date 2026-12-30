@@ -171,6 +171,21 @@ pub struct AgentChatContext {
     pub last_error: Option<String>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PauseReason {
+    TurnLimit,
+    Repetition,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RunPause {
+    pub reason: PauseReason,
+    pub turn: usize,
+    pub limit: usize,
+    pub after: String,
+}
+
 /// Event payload emitted via Tauri IPC: `agent:stream`.
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentStreamEvent {

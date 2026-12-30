@@ -337,6 +337,12 @@
 .agent-error-card strong { font-size: 12px; } .agent-error-card p { margin: 3px 0 0; color: var(--color-error); font-size: 11px; white-space: pre-wrap; }
 
 .agent-composer { flex: none; max-height: 65%; overflow-y: auto; padding: 8px 12px 12px; border-top: 1px solid var(--border-subtle); background: var(--bg-panel); }
+.agent-pause { margin-bottom: 8px; padding: 10px; font-size: 12px; border-radius: 9px; border: 1px solid var(--border-default); background: var(--bg-editor); }
+.agent-pause p, .agent-pause code { display: block; margin-top: 4px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.agent-pause > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.agent-pause button { border-radius: 6px; padding: 5px 8px; background: var(--bg-hover); }
+.agent-pause button:first-child { background: var(--color-primary); color: white; }
+.agent-pause button:last-child { color: var(--color-primary); margin-left: auto; background: none; }
 .agent-queue { margin-bottom: 6px; padding: 5px 8px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-editor); font-size: 11px; }
 .agent-queue__header, .agent-queue li { display: flex; align-items: center; gap: 7px; min-height: 23px; }
 .agent-queue__header { justify-content: space-between; color: var(--text-secondary); font-weight: 500; }

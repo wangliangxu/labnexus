@@ -48,7 +48,7 @@ export interface AgentSessionListItem {
 export interface AgentStreamEvent {
   session_id: string;
   run_id: string;
-  chunk_type: 'thought' | 'answer' | 'done' | 'error';
+  chunk_type: 'progress' | 'thought' | 'answer' | 'done' | 'error';
   content: string;
 }
 
@@ -107,7 +107,18 @@ export interface AiProxyConfig { mode: 'system' | 'manual' | 'direct'; url: stri
 export interface AiNetworkConfig { remote: AiProxyConfig; chatgpt: AiProxyConfig; }
 export interface AiProxyTestResult { target: string; reachable: boolean; status: number | null; latency_ms: number; detail: string; }
 
+export interface TurnProgress {
+  turn: number;
+  limit: number;
+}
+
+export interface RunPause extends TurnProgress {
+  reason: 'turn_limit' | 'repetition';
+  after: string;
+}
+
 export interface AiConfig {
+  turn_limits: Record<ExecutionMode, number>;
   network?: AiNetworkConfig;
   provider: 'remote' | 'ollama';
   remote: RemoteApiConfig;

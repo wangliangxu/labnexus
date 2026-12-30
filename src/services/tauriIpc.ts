@@ -308,16 +308,17 @@ export async function jupyterDisconnectKernelWs(
 
 // ─── AI Agent API ──────────────────────────────────────────────────
 
-import type { ExecutionMode, AgentChatContext, AgentMessage, AgentSessionListItem, AiConfig, ExternalMcpConfigFile, Skill, KnowledgeEntry, AgentTrace } from '../types/agent';
+import type { RunPause, ExecutionMode, AgentChatContext, AgentMessage, AgentSessionListItem, AiConfig, ExternalMcpConfigFile, Skill, KnowledgeEntry, AgentTrace } from '../types/agent';
 
 export async function agentRunTask(
   sessionId: string,
   runId: string,
   prompt: string,
   context?: AgentChatContext,
-  executionMode: ExecutionMode = 'enhanced'
-): Promise<void> {
-  return invoke('agent_run_task', { sessionId, runId, prompt, context, executionMode });
+  executionMode: ExecutionMode = 'enhanced',
+  resumeAfter?: string
+): Promise<RunPause | null> {
+  return invoke('agent_run_task', { sessionId, runId, prompt, context, executionMode, resumeAfter });
 }
 
 export async function agentConfirmTool(

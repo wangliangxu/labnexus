@@ -22,12 +22,14 @@ interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   defaultTab?: 'global' | 'ai';
+  defaultAiSection?: 'provider' | 'reliability';
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
   defaultTab = 'global',
+  defaultAiSection = 'provider',
 }) => {
   const locale = useLocale();
   const [activeTab, setActiveTab] = useState<'global' | 'ai'>(defaultTab);
@@ -43,7 +45,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [isSavingAi, setIsSavingAi] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiStrategyTab, setAiStrategyTab] = useState<'remote' | 'ollama'>('remote');
-  const [aiSection, setAiSection] = useState<'provider' | 'context' | 'reliability' | 'network' | 'mcp'>('provider');
+  const [aiSection, setAiSection] = useState<'provider' | 'context' | 'reliability' | 'network' | 'mcp'>(defaultAiSection);
   const [aiReloadNonce, setAiReloadNonce] = useState(0);
   const [isLoadingAi, setIsLoadingAi] = useState(false);
   const [mcpConfig, setMcpConfig] = useState<ExternalMcpConfigFile>({ servers: [] });
@@ -122,6 +124,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setIsSavingAi(true);
     setAiError(null);
     try {
+      if (Object.values(aiConfig.turn_limits).some(n => !Number.isInteger(n) || n < 1 || n > 500)) {
+        throw new Error(t('Enter a whole number from 1 to 500 for each mode.'));
+      }
       const updatedConfig: AiConfig = {
         ...aiConfig,
         provider: aiStrategyTab,
@@ -587,6 +592,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   {aiSection === 'reliability' && (
                   <div className="space-y-4 rounded-xl border border-dark-border bg-dark-bg/35 p-5">
+                    <fieldset className="space-y-3 border-b border-dark-border pb-4">
+                      <legend className="text-sm font-semibold">{t('Maximum model turns')}</legend>
+                      <div className="grid grid-cols-3 gap-3">
+                        {([['review', t('Review mode')], ['enhanced', t('Enhanced mode')], ['auto', t('Auto mode')]] as const).map(([mode, label]) =>
+                          <label key={mode} className="space-y-1 text-xs text-nb-text-secondary">
+                            <span>{label}</span>
+                            <input type="number" min={1} max={500} step={1} required
+                              value={aiConfig.turn_limits[mode] || ''}
+                              onChange={event => setAiConfig({ ...aiConfig, turn_limits: {
+                                ...aiConfig.turn_limits, [mode]: Number(event.target.value),
+                              } })}
+                              className="w-full bg-dark-bg border border-dark-border rounded px-2 py-1.5 text-xs text-nb-text" />
+                          </label>)}
+                      </div>
+                      <p className="text-xs text-nb-text-secondary">{t('Set 1–500 turns per run. New and resumed tasks use the saved limits. Repeated actions with no progress pause the task early.')}</p>
+                    </fieldset>
                     <h4 className="text-xs font-semibold text-nb-text-secondary uppercase tracking-wider">{t('Provider Resilience')}</h4>
                     <label className="flex items-center justify-between p-3 rounded-lg bg-dark-bg border border-dark-border">
                       <span className="text-xs text-nb-text">{t('Automatically switch to the other enabled provider on transient failures')}</span>
