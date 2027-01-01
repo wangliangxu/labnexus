@@ -42,6 +42,7 @@ export interface AgentSessionListItem {
   title: string;
   updated_at: string;
   message_count: number;
+  server_id?: string | null;
   notebook_path?: string;
 }
 

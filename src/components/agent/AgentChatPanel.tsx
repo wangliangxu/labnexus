@@ -1,6 +1,6 @@
 import { readableError } from '../../utils/agentError';
 import { t, useLocale, localizeStatus } from '../../i18n';
-import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { isTauri } from '@tauri-apps/api/core';
 import {
@@ -14,6 +14,7 @@ import {
   agentChatGptManageUsage, agentCreateSession, agentGetConfig, agentGetMcpConfig, agentListSessions, agentRenameSession,
 } from '../../services/tauriIpc';
 import { ToolConfirmModal } from './ToolConfirmModal';
+import { latestSession, matchesNotebook } from './notebookSessions';
 import { shouldSendOnEnter } from './chatKeyboard';
 import { SkillSelector } from './SkillSelector';
 import { MarkdownMessage, ToolExecutionCard } from './AgentMessageContent';
@@ -29,6 +30,8 @@ interface AgentChatPanelProps {
   isOpen: boolean;
   onTurnSettings: () => void;
   onClose: () => void;
+  notebookPath?: string;
+  serverId?: string;
   getWorkspaceContext?: () => AgentChatContext;
   width: number;
   onWidthChange: (width: number) => void;
@@ -39,10 +42,18 @@ interface AgentChatPanelProps {
 type ContextChip = { id: string; label: string; value: string; keys: Array<keyof AgentChatContext> };
 
 export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
-  isOpen, onClose, onTurnSettings, getWorkspaceContext, width, onWidthChange, isFullscreen, onToggleFullscreen,
+  isOpen, onClose, onTurnSettings, notebookPath, serverId, getWorkspaceContext, width, onWidthChange, isFullscreen, onToggleFullscreen,
 }) => {
   const locale = useLocale();
-  const [sessionId, setSessionId] = useState('default');
+  const notebook = useMemo(() => ({ notebook_path: notebookPath, server_id: serverId }), [notebookPath, serverId]);
+  const readContext = React.useCallback((): AgentChatContext => {
+    const snapshot = getWorkspaceContext?.();
+    return snapshot && notebook.notebook_path && matchesNotebook(snapshot, notebook) ? snapshot : notebook;
+  }, [getWorkspaceContext, notebook]);
+  const [sessionId, setSessionId] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  const [restoring, setRestoring] = useState(true);
+  const [creating, setCreating] = useState(false);
   const [modes, setModes] = useState<Record<string, ExecutionMode>>({});
   const mode = modes[sessionId] ?? 'enhanced';
   const modeLabels = { review: t('Review mode'), enhanced: t('Enhanced mode'), auto: t('Auto mode') };
@@ -57,7 +68,14 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [turnToDelete, setTurnToDelete] = useState<{ sessionId: string; messageId: string } | null>(null);
   const [deletingTurn, setDeletingTurn] = useState(false);
-  const [inputPrompt, setInputPrompt] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const inputPrompt = drafts[sessionId] ?? '';
+  const setInputPrompt = (value: React.SetStateAction<string>) => {
+    setDrafts(previous => ({
+      ...previous,
+      [sessionId]: typeof value === 'function' ? value(previous[sessionId] ?? '') : value,
+    }));
+  };
   const [injectContext, setInjectContext] = useState(true);
   const [excludedContext, setExcludedContext] = useState<string[]>([]);
   const [workspaceContext, setWorkspaceContext] = useState<AgentChatContext>({});
@@ -67,7 +85,22 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   const [isSkillOpen, setIsSkillOpen] = useState(false);
   const [isKnowledgeOpen, setIsKnowledgeOpen] = useState(false);
   const [isTraceOpen, setIsTraceOpen] = useState(false);
-  const autoSelectSession = useRef(true);
+  const scopeVersion = useRef(0);
+  const listVersion = useRef(0);
+  const restorePending = useRef(false);
+  const draftIds = useRef(new Map<string, string>());
+  const scopeKey = JSON.stringify([serverId, notebookPath]);
+  const selectLatest = (items: AgentSessionListItem[]) => {
+    const latest = latestSession(items, notebook);
+    if (latest) {
+      draftIds.current.delete(scopeKey);
+      setSessionId(latest);
+    } else {
+      const id = draftIds.current.get(scopeKey) ?? `session-${crypto.randomUUID()}`;
+      draftIds.current.set(scopeKey, id);
+      setSessionId(id);
+    }
+  };
   const sessionPickerRef = useRef<HTMLDivElement>(null);
   const moreMenuRef = useRef<HTMLDetailsElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -79,35 +112,59 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
     confirmTool, cancelTask, clearHistory, deleteTurn, dismissError, queued, paused, resume, removePrompt,
   } = useAgent(sessionId);
 
-  const refreshSessions = async () => {
+  const refreshSessions = async (restore = false) => {
+    if (!restore && restorePending.current) return;
+    restorePending.current = restore;
+    const request = ++listVersion.current;
     try {
-      const loaded = await agentListSessions();
+      const loaded = isTauri() ? await agentListSessions() : [];
+      if (request !== listVersion.current) return;
       setSessions(loaded);
-      if (autoSelectSession.current && sessionId === 'default' && loaded.length > 0 && !loaded.some((session) => session.session_id === sessionId)) {
-        autoSelectSession.current = false;
-        setSessionId(loaded[0].session_id);
-      }
+      if (restore) selectLatest(loaded);
     } catch (cause) {
+      if (request !== listVersion.current) return;
+      if (restore) selectLatest([]);
       setPanelError(t('Unable to load conversations: {error}', { error: readableError(cause) }));
+    } finally {
+      if (restore && request === listVersion.current) {
+        restorePending.current = false;
+        setRestoring(false);
+      }
     }
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isOpen) return;
-    if (!isTauri()) {
-      setPanelError(null);
-      return;
-    }
-    void refreshSessions();
+    setRestoring(true);
+    setCreating(false);
+    setPanelError(null);
+    setShowAll(false);
+    setSessionMenuOpen(false);
+    setRenameTitle(null);
+    setDeleteConfirmOpen(false);
+    setTurnToDelete(null);
+    setWorkspaceContext(readContext());
+    void refreshSessions(true);
+    return () => {
+      ++scopeVersion.current;
+      ++listVersion.current;
+    };
+  }, [isOpen, notebook, readContext]);
+
+  useEffect(() => {
+    if (!isOpen || !isTauri()) return;
     void agentGetConfig(true).then(setAiConfig).catch(() => setAiConfig(null));
     void agentGetMcpConfig().then((config) => setMcpCount(config.servers.filter((server) => server.enabled).length)).catch(() => setMcpCount(0));
   }, [isOpen]);
 
   useEffect(() => {
-    if (!isOpen || !isTauri()) return;
-    const unlisten = listen('agent:session-title', () => void refreshSessions());
+    if (!isOpen || !isTauri() || restoring) return;
+    const version = scopeVersion.current;
+    const unlisten = listen('agent:session-title', () => {
+      if (version === scopeVersion.current) void refreshSessions();
+    });
     return () => { void unlisten.then((stop) => stop()); };
-  }, [isOpen, sessionId]);
+  }, [isOpen, restoring, notebook]);
 
   useEffect(() => {
     const refresh = () => { if (isTauri()) void agentGetConfig(true).then(setAiConfig).catch(() => {}); };
@@ -116,16 +173,16 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
   }, []);
 
   useEffect(() => {
-    if (isOpen && status !== 'running' && isTauri()) void refreshSessions();
-  }, [isOpen, status, messages.length]);
+    if (isOpen && !restoring && status !== 'running' && isTauri()) void refreshSessions();
+  }, [status]);
 
   useEffect(() => {
     if (!isOpen || !getWorkspaceContext) return;
-    const update = () => setWorkspaceContext(getWorkspaceContext());
+    const update = () => setWorkspaceContext(readContext());
     update();
     const timer = window.setInterval(update, 2000);
     return () => window.clearInterval(timer);
-  }, [getWorkspaceContext, isOpen]);
+  }, [getWorkspaceContext, readContext, isOpen]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -169,6 +226,8 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
     action();
   };
 
+  const visibleSessions = notebookPath && !showAll
+    ? sessions.filter(item => matchesNotebook(item, notebook)) : sessions;
   const currentSession = sessions.find((session) => session.session_id === sessionId);
   const contextChips = useMemo(() => buildContextChips(workspaceContext), [workspaceContext, locale]);
   const visibleContextChips = contextChips.filter((chip) => !excludedContext.includes(chip.id));
@@ -180,25 +239,33 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
     : t('Needs attention');
 
   if (!isOpen) return null;
+  if (restoring) return <section className="agent-workspace" role="status">{t('Loading conversations…')}</section>;
 
   const createSession = async () => {
+    const version = scopeVersion.current;
+    setCreating(true);
     try {
       const id = `session-${crypto.randomUUID()}`;
-      await agentCreateSession(id, t('New Chat'), getWorkspaceContext?.());
-      await refreshSessions();
-      autoSelectSession.current = false;
-      setSessionId(id);
       setSessionMenuOpen(false);
+      await agentCreateSession(id, t('New Chat'), notebook);
+      if (version !== scopeVersion.current) return;
+      draftIds.current.delete(scopeKey);
+      void refreshSessions();
+      setSessionId(id);
       setPanelError(null);
     } catch (cause) {
-      setPanelError(t('Unable to create conversation: {error}', { error: readableError(cause) }));
+      if (version === scopeVersion.current) setPanelError(t('Unable to create conversation: {error}', { error: readableError(cause) }));
+    } finally {
+      if (version === scopeVersion.current) setCreating(false);
     }
   };
 
   const renameSession = async () => {
     if (!renameTitle?.trim()) return;
+    const version = scopeVersion.current;
     try {
       await agentRenameSession(sessionId, renameTitle.trim());
+      if (version !== scopeVersion.current) return;
       setRenameTitle(null);
       await refreshSessions();
     } catch (cause) {
@@ -208,10 +275,13 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
 
   const deleteSession = async () => {
     try {
+      const version = scopeVersion.current;
       await clearHistory();
+      setInputPrompt('');
+      if (version !== scopeVersion.current) return;
       const remaining = sessions.filter((session) => session.session_id !== sessionId);
-      if (remaining.length > 0) setSessionId(remaining[0].session_id);
-      else await createSession();
+      setSessions(remaining);
+      selectLatest(remaining);
       setDeleteConfirmOpen(false);
       await refreshSessions();
     } catch (cause) {
@@ -221,17 +291,33 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
 
   const buildSelectedContext = (): AgentChatContext | undefined => {
     if (!injectContext) return {};
-    const selected = { ...(getWorkspaceContext?.() ?? workspaceContext) };
+    const selected = { ...(readContext()) };
     for (const chip of contextChips.filter((item) => excludedContext.includes(item.id))) {
       for (const key of chip.keys) delete selected[key];
     }
     return selected;
   };
 
-  const handleSend = () => {
-    if (!inputPrompt.trim()) return;
-    autoSelectSession.current = false;
-    sendPrompt(inputPrompt, buildSelectedContext(), mode);
+  const handleSend = async () => {
+    if (!inputPrompt.trim() || creating || restorePending.current) return;
+    const context = buildSelectedContext();
+    // Persist the association even when notebook details are excluded from the prompt.
+    if (isTauri() && draftIds.current.get(scopeKey) === sessionId) {
+      const version = scopeVersion.current;
+      setCreating(true);
+      try {
+        await agentCreateSession(sessionId, t('New Chat'), notebook);
+        if (version !== scopeVersion.current) return;
+        draftIds.current.delete(scopeKey);
+        void refreshSessions();
+      } catch (cause) {
+        if (version === scopeVersion.current) setPanelError(t('Unable to create conversation: {error}', { error: readableError(cause) }));
+        return;
+      } finally {
+        if (version === scopeVersion.current) setCreating(false);
+      }
+    }
+    sendPrompt(inputPrompt, context, mode);
     setInputPrompt('');
     inputRef.current?.focus();
   };
@@ -262,7 +348,9 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
           <div className="agent-workspace__identity">
             <Sparkles size={18} strokeWidth={1.5} aria-hidden="true" />
             <div className="agent-session-picker" ref={sessionPickerRef}>
-              <button type="button" className="agent-session-picker__trigger" onClick={() => {
+              <button type="button" disabled={creating} className="agent-session-picker__trigger" onClick={() => {
+                setShowAll(false);
+                void refreshSessions();
                 setSessionMenuOpen((value) => !value);
                 if (moreMenuRef.current) moreMenuRef.current.open = false;
               }} aria-label={t('Choose conversation')} aria-expanded={sessionMenuOpen} aria-controls="agent-conversations">
@@ -270,12 +358,17 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
               </button>
               {sessionMenuOpen && (
                 <div className="agent-session-menu" id="agent-conversations">
-                  <div className="agent-session-menu__heading"><span>{t('Conversations')}</span></div>
+                  <div className="agent-session-menu__heading">{notebookPath ? <>
+                    <button type="button" aria-pressed={!showAll} onClick={() => setShowAll(false)}>{t('Current notebook')}</button>
+                    <button type="button" aria-pressed={showAll} onClick={() => setShowAll(true)}>{t('All conversations')}</button>
+                  </> : <span>{t('All conversations')}</span>}</div>
                   <div className="agent-session-menu__list">
-                    {sessions.length === 0 && <p className="agent-menu-empty">{t('No saved conversations yet.')}</p>}
-                    {sessions.map((session) => (
-                      <button type="button" key={session.session_id} className={session.session_id === sessionId ? 'active' : ''} onClick={() => { autoSelectSession.current = false; setSessionId(session.session_id); setSessionMenuOpen(false); }}>
-                        <span>{session.title}</span><small>{formatRelativeTime(session.updated_at)} · {t('{count} messages', { count: session.message_count })}</small>
+                    {visibleSessions.length === 0 && <p className="agent-menu-empty">{t('No saved conversations yet.')}</p>}
+                    {visibleSessions.map((session) => (
+                      <button type="button" key={session.session_id} className={session.session_id === sessionId ? 'active' : ''} onClick={() => { setSessionId(session.session_id); setSessionMenuOpen(false); }}>
+                        <span>{session.title}</span>
+                        {(showAll || !notebookPath) && session.notebook_path && <span title={session.notebook_path}>{session.notebook_path}</span>}
+                        <small>{formatRelativeTime(session.updated_at)} · {t('{count} messages', { count: session.message_count })}</small>
                       </button>
                     ))}
                   </div>
@@ -284,7 +377,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
             </div>
           </div>
           <div className="agent-workspace__header-actions">
-            <button type="button" onClick={createSession} disabled={status === 'running'} aria-label={t('New conversation')} title={t('New conversation')}><MessageSquarePlus size={16} strokeWidth={1.5} /></button>
+            <button type="button" onClick={createSession} disabled={creating || status === 'running'} aria-label={t('New conversation')} title={t('New conversation')}><MessageSquarePlus size={16} strokeWidth={1.5} /></button>
             <details className="agent-more-menu" ref={moreMenuRef} onToggle={(event) => { if (event.currentTarget.open) setSessionMenuOpen(false); }}>
               <summary aria-label={t('More assistant options')} title={t('More options')}><MoreHorizontal size={18} strokeWidth={1.5} /></summary>
               <div className="agent-more-menu__content">
@@ -293,8 +386,8 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                 <button type="button" onClick={() => openFromMenu(() => setIsTraceOpen(true))}><Activity size={15} />{t('Execution traces')}</button>
                 <hr />
                 <button type="button" onClick={() => openFromMenu(onToggleFullscreen)}>{isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}{isFullscreen ? t('Exit full screen') : t('Full screen')}</button>
-                <button type="button" disabled={status === 'running'} onClick={() => openFromMenu(() => setRenameTitle(currentSession?.title || t('New Chat')))}><Pencil size={15} />{t('Rename conversation')}</button>
-                <button type="button" className="danger" disabled={status === 'running'} onClick={() => openFromMenu(() => setDeleteConfirmOpen(true))}><Trash2 size={15} />{t('Delete conversation')}</button>
+                <button type="button" disabled={!currentSession || status === 'running'} onClick={() => openFromMenu(() => setRenameTitle(currentSession?.title || t('New Chat')))}><Pencil size={15} />{t('Rename conversation')}</button>
+                <button type="button" className="danger" disabled={!currentSession || status === 'running'} onClick={() => openFromMenu(() => setDeleteConfirmOpen(true))}><Trash2 size={15} />{t('Delete conversation')}</button>
                 <div className="agent-more-menu__runtime">
                   <span title={providerName}>{providerName}</span>
                   <span>{mcpCount} MCP · {localizeStatus(workspaceContext.kernel_status) || (workspaceContext.kernel_id ? t('Kernel connected') : t('No kernel'))}</span>
@@ -431,7 +524,7 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
             {(status === 'running' || checkpoint) && t('Next message: ')}{modeHint}
           </div>
           <div className="agent-composer__input">
-            <textarea ref={inputRef} rows={1} value={inputPrompt} onChange={(event) => setInputPrompt(event.target.value)} onKeyDown={(event) => {
+            <textarea readOnly={creating} ref={inputRef} rows={1} value={inputPrompt} onChange={(event) => setInputPrompt(event.target.value)} onKeyDown={(event) => {
               if (!shouldSendOnEnter(event.nativeEvent)) return;
               event.preventDefault();
               handleSend();
@@ -453,8 +546,8 @@ export const AgentChatPanel: React.FC<AgentChatPanelProps> = ({
                   <button type="button" className="interrupt" onClick={() => cancelTask(true)} aria-label={t('Stop Agent and interrupt kernel')} title={t('Stop Agent and interrupt kernel')}><Zap size={14} /></button>
                 </>}
                 {status === 'running' || paused
-                  ? <button type="button" className="send enqueue" onClick={handleSend} disabled={!inputPrompt.trim()}><Send size={13} />{t('Add to queue')}</button>
-                  : <button type="button" className="send" onClick={handleSend} disabled={!inputPrompt.trim()} aria-label={t('Send prompt')}><Send size={15} /></button>}
+                  ? <button type="button" className="send enqueue" onClick={handleSend} disabled={creating || !inputPrompt.trim()}><Send size={13} />{t('Add to queue')}</button>
+                  : <button type="button" className="send" onClick={handleSend} disabled={creating || !inputPrompt.trim()} aria-label={t('Send prompt')}><Send size={15} /></button>}
               </div>
             </div>
           </div>

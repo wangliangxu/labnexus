@@ -890,6 +890,8 @@ function App() {
               setIsAgentOpen(false);
               setIsAgentFullscreen(false);
             }}
+            notebookPath={activeTab?.type === 'notebook' ? activeTab.data.path : undefined}
+            serverId={activeTab?.data?.serverId || activeServerId || undefined}
             getWorkspaceContext={getWorkspaceContext}
             width={agentWidth}
             onWidthChange={setAgentWidth}

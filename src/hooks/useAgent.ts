@@ -31,7 +31,7 @@ export function useAgent(sessionId = 'default') {
   }, [sessions]);
 
   useEffect(() => {
-    if (isTauri()) void conversation.refreshHistory();
+    if (sessionId && isTauri()) void conversation.refreshHistory();
     // Keep background runs and paused queues, but release unused chat histories.
     for (const [id, other] of sessions) {
       const { activeId, queued, checkpoint } = other.snapshot();

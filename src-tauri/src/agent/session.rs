@@ -22,6 +22,7 @@ pub struct AgentSessionListItem {
     pub updated_at: String,
     pub message_count: usize,
     pub notebook_path: Option<String>,
+    pub server_id: Option<String>,
 }
 
 #[derive(Clone)]
@@ -90,6 +91,20 @@ impl AgentSessionStore {
             let _ = sqlx::query(migration).execute(&pool).await;
         }
 
+        // Keep the original notebook independent of the context sent with each turn.
+        if !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('agent_sessions') WHERE name = 'notebook_json')",
+        )
+        .fetch_one(&pool)
+        .await
+        .map_err(|error| error.to_string())?
+        {
+            sqlx::query("ALTER TABLE agent_sessions ADD COLUMN notebook_json TEXT")
+                .execute(&pool)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+
         Ok(Self { pool })
     }
 
@@ -127,11 +142,15 @@ impl AgentSessionStore {
         let context_json = serde_json::to_string(&session.context)
             .map_err(|error| format!("Failed to serialize Agent context: {}", error))?;
         sqlx::query(
-            "INSERT INTO agent_sessions (session_id, title, history_json, context_json, summary, created_at, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
+            "INSERT INTO agent_sessions (session_id, title, history_json, context_json, summary, created_at, updated_at, notebook_json)
+             VALUES ($1, $2, $3, $4, $5, $6, $7,
+                     json_object('notebook_path', json_extract($4, '$.notebook_path'), 'server_id', json_extract($4, '$.server_id')))
              ON CONFLICT(session_id) DO UPDATE SET
                title = excluded.title,
                history_json = excluded.history_json,
+               notebook_json = COALESCE(agent_sessions.notebook_json,
+                   json_object('notebook_path', json_extract(agent_sessions.context_json, '$.notebook_path'),
+                               'server_id', json_extract(agent_sessions.context_json, '$.server_id'))),
                context_json = excluded.context_json,
                summary = excluded.summary,
                created_at = CASE
@@ -178,35 +197,30 @@ impl AgentSessionStore {
         Ok(())
     }
 
-    pub async fn list(&self, limit: usize) -> Result<Vec<AgentSessionListItem>, String> {
+    pub async fn list(&self) -> Result<Vec<AgentSessionListItem>, String> {
+        // Legacy sessions use their last saved context until the next save.
         let rows = sqlx::query(
-            "SELECT session_id, title, history_json, context_json, updated_at
-             FROM agent_sessions ORDER BY updated_at DESC LIMIT $1",
+            "SELECT session_id, title, updated_at,
+                    json_extract(COALESCE(notebook_json, context_json), '$.notebook_path') AS notebook_path,
+                    json_extract(COALESCE(notebook_json, context_json), '$.server_id') AS server_id,
+                    (SELECT COUNT(*) FROM json_each(history_json)
+                     WHERE json_extract(value, '$.role') != 'system') AS message_count
+             FROM agent_sessions ORDER BY updated_at DESC, rowid DESC",
         )
-        .bind(limit.clamp(1, 200) as i64)
         .fetch_all(&self.pool)
         .await
         .map_err(|error| format!("Failed to list Agent sessions: {}", error))?;
-        rows.into_iter()
-            .map(|row| {
-                let history_json: String = row.get("history_json");
-                let context_json: String = row.get("context_json");
-                let history: Vec<AgentMessage> = serde_json::from_str(&history_json)
-                    .map_err(|error| format!("Invalid persisted Agent history: {}", error))?;
-                let context: AgentChatContext = serde_json::from_str(&context_json)
-                    .map_err(|error| format!("Invalid persisted Agent context: {}", error))?;
-                Ok(AgentSessionListItem {
-                    session_id: row.get("session_id"),
-                    title: row.get("title"),
-                    updated_at: row.get("updated_at"),
-                    message_count: history
-                        .iter()
-                        .filter(|message| message.role != "system")
-                        .count(),
-                    notebook_path: context.notebook_path,
-                })
+        Ok(rows
+            .into_iter()
+            .map(|row| AgentSessionListItem {
+                session_id: row.get("session_id"),
+                title: row.get("title"),
+                updated_at: row.get("updated_at"),
+                message_count: row.get::<i64, _>("message_count") as usize,
+                notebook_path: row.get("notebook_path"),
+                server_id: row.get("server_id"),
             })
-            .collect()
+            .collect())
     }
 
     pub async fn rename(&self, session_id: &str, title: &str) -> Result<(), String> {
@@ -239,7 +253,11 @@ mod tests {
             session_id: "test-session".to_string(),
             title: "Test Session".to_string(),
             history: vec![AgentMessage::user("hello")],
-            context: AgentChatContext::default(),
+            context: AgentChatContext {
+                notebook_path: Some("a.ipynb".into()),
+                server_id: Some("server".into()),
+                ..Default::default()
+            },
             summary: "summary".to_string(),
             created_at: chrono::Utc::now().to_rfc3339(),
             updated_at: chrono::Utc::now().to_rfc3339(),
@@ -253,8 +271,26 @@ mod tests {
         assert_eq!(loaded.history.len(), 1);
         assert_eq!(loaded.history[0].content, "hello");
         assert_eq!(loaded.title, "Test Session");
-        let listed = store.list(10).await.expect("list sessions");
+        let listed = store.list().await.expect("list sessions");
         assert_eq!(listed[0].message_count, 1);
+        assert_eq!(listed[0].notebook_path.as_deref(), Some("a.ipynb"));
+        // Simulate a pre-migration record followed by a turn with context disabled.
+        sqlx::query("UPDATE agent_sessions SET notebook_json = NULL")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.list().await.unwrap()[0].server_id.as_deref(),
+            Some("server")
+        );
+        let mut next = session.clone();
+        next.context = AgentChatContext::default();
+        store.save(&next).await.unwrap();
+        next.context.notebook_path = Some("b.ipynb".into());
+        store.save(&next).await.unwrap();
+        let listed = store.list().await.unwrap();
+        assert_eq!(listed[0].notebook_path.as_deref(), Some("a.ipynb"));
+        assert_eq!(listed[0].server_id.as_deref(), Some("server"));
         store
             .rename("test-session", "Renamed")
             .await

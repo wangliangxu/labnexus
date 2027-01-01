@@ -154,7 +154,7 @@ impl AgentEngine {
     pub async fn list_sessions(&self) -> Result<Vec<AgentSessionListItem>, AppError> {
         self.get_session_store()
             .await?
-            .list(100)
+            .list()
             .await
             .map_err(AppError::Agent)
     }
