@@ -11,12 +11,11 @@ use crate::agent::{
 };
 use crate::error::AppError;
 use crate::state::AppState;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 /// Start or continue an agent chat/task in the ReAct loop.
 #[tauri::command]
 pub async fn agent_run_task(
-    state: State<'_, AppState>,
     app: AppHandle,
     session_id: String,
     run_id: String,
@@ -25,6 +24,7 @@ pub async fn agent_run_task(
     resume_after: Option<String>,
     context: Option<AgentChatContext>,
 ) -> Result<Option<crate::agent::RunPause>, AppError> {
+    let state = app.state::<AppState>();
     state
         .agent
         .run_task(
@@ -35,7 +35,7 @@ pub async fn agent_run_task(
             execution_mode.unwrap_or_default(),
             resume_after.as_deref(),
             &state,
-            app,
+            app.clone(),
         )
         .await
 }
